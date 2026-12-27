@@ -4,11 +4,11 @@
 
 Agent Orchestrator is a dependency-free local CLI for bounded, goal-driven software development. Unlike a single coding-agent session, it coordinates planning, implementation, independent review, required checks, automatic repair, and final acceptance across a sequence of tasks.
 
-The core is language-agnostic. The initial execution adapter is Codex CLI. No hosted orchestration service or additional API subscription is required by this project, although the selected coding provider may charge for its own usage.
+The core is language-agnostic and supports Codex CLI and trusted JSON CLI provider adapters. It runs locally without a hosted orchestration service. Any coding provider usage costs follow the selected provider’s pricing.
 
 ## Quick start
 
-Requirements: Node.js 22+, Git, and an authenticated Codex CLI supporting noninteractive structured output, JSON events, and the declared sandbox modes.
+Requirements: Node.js 22+, Git, and an authenticated Codex CLI or a trusted coding provider implementing the [JSON CLI contract](#provider-adapter-contract).
 
 Add the repository as a Git submodule, or run it from a separate checkout.
 
@@ -40,7 +40,7 @@ Maximum reported tokens
 Start autonomous run? [y/N]
 ```
 
-The CLI asks for exact model IDs available in the user's configured Codex CLI. It remembers preferences locally; it does not invent model names or silently increase the project's cap. Press Enter to retain the proposed value. Input a blank goal to select an approved backlog entry. The interactive CLI works in a terminal, not a hosted chat UI.
+The CLI uses model IDs available in the configured provider and saves preferences locally. Adaptive routing uses the model tiers defined in project configuration. The project budget remains authoritative. Press Enter to retain the proposed value. Input a blank goal to select an approved backlog entry. The interactive CLI works in a terminal, not a hosted chat UI.
 
 ### Noninteractive use
 
@@ -55,7 +55,7 @@ autodev release-plan
 
 Use `--project /path/to/target` from anywhere. Without an explicit goal, the highest-priority not-yet-started approved backlog item is chosen. One run handles one goal and a bounded sequence of tasks. It does not merge or push.
 
-## Supervised development (v0.4)
+## Supervised development
 
 Opt in when a goal is broader than a known implementation task:
 
@@ -66,7 +66,7 @@ autodev queue
 autodev report
 ```
 
-The same engine, isolated candidate branch, and budget are used. The existing `run` and `chat` commands keep their previous behavior.
+Supervised development uses the same isolated candidate branch, quality gates and shared run budget.
 
 1. A read-only discovery agent proposes concrete defects and improvement candidates. Each must reference a tracked regular file and an exact source excerpt in the committed snapshot. This verifies provenance, not correctness of the diagnosis. Duplicates are removed. Findings are recorded with in-scope/out-of-scope/owner-required labels; they do not grant authorization.
 2. The planner builds a task queue for the original owner-approved goal. Out-of-scope findings are report-only; decisions that change product behavior, design, dependencies, permissions, budget or external services still require owner action.
@@ -84,15 +84,13 @@ Optional owner configuration (defaults shown):
 }
 ```
 
-All additional calls consume the existing maxAgentCalls, token and time budget. Findings and checkpoint calls have separate bounded counts (1–50); tasks share maxTasks. Discovery/supervisor use the planner model by default. They can be separately configured via `codex.models.discovery` and `codex.models.supervisor`. Old project configs and version-2 run states remain compatible. Unknown usage or uncertain side effects require inspection and a new metered run, not automatic retry.
+All additional calls consume the existing maxAgentCalls, token and time budget. Findings and checkpoint calls have separate bounded counts (1–50); tasks share maxTasks. Discovery/supervisor use the planner model by default. They can be separately configured via `codex.models.discovery` and `codex.models.supervisor`. Unknown usage or uncertain side effects require inspection and a new metered run, not automatic retry.
 
 ### Queue dependencies
 
 Approved backlog goals can declare `"dependsOn": ["earlier-goal-id"]`. The queue rejects unknown dependencies and cycles. A dependency is satisfied only when an independently accepted candidate's exact commit is an ancestor of the current target HEAD and the earlier goal still matches its accepted specification. Mere branch readiness is not integration; squash/cherry-pick is intentionally not inferred. `autodev queue` shows eligibility, blockers and latest run. One invocation still handles one approved goal, not an unbounded daemon or automatic multi-goal merge.
 
-This release provides source-based discovery and bounded sequential replanning at clean checkpoints. Browser QA, mid-task replanning, parallel work, durable recovery of uncertain operations, multi-goal integration and provider-level cost reservation remain future work.
-
-## Autonomous runtime QA (v0.5)
+## Autonomous runtime QA
 
 A runtime gate is an additive quality gate that starts a fresh local application, waits for an HTTP readiness endpoint, runs an owner-defined scenario, captures declared artifacts, and terminates the process group. It uses the same worktree, time budget, gate receipts and independent review as other checks. No browser framework is installed by the orchestrator.
 
@@ -130,11 +128,11 @@ Example for a Vite application that already has Playwright configured (adapt the
 - Readiness time, elapsed scenario/lifecycle time, server log, scenario log and artifact references are in private run history and report. Never share unredacted artifacts.
 - [Browser example](examples/browser-qa/) uses an existing target project's Playwright installation. It is a starting point, not comprehensive UX coverage: extend with real journeys, accessibility assertions, screenshots and video/trace capture. A reviewer must inspect relevant evidence before making visual claims.
 
-Without a `qa` config, existing commands and configs retain their prior behavior. The application and scenario runner are provided by the target project; generic autonomous visual exploration, visual diffing, and production-like data isolation are not inferred automatically.
+Runtime QA is optional. The target project supplies the application, scenarios, visual comparison tools and isolated test data.
 
-## Multi-agent runtime (v0.6)
+## Multi-agent runtime
 
-Parallel development is opt-in in the committed project config; leave the section absent for the original sequential mode:
+Parallel development is opt-in in the committed project config; omit the section for sequential execution:
 
 ```json
 {
@@ -152,11 +150,11 @@ Use the same `autodev run`, `autodev supervise`, or `autodev chat --supervise` c
 - A prepared patch is hashed and checked against its worker snapshot. Patches are applied in stable task order to the clean integration worktree, checked for conflicts and exact changed-path content. All existing task and final gates, runtime QA and independent reviewer checks run on the integration candidate; only accepted tasks receive orchestrator commits.
 - Repairs remain inside a declared nonempty path scope. Scope changes, conflicts and uncertain integration outcomes stop for owner inspection, not force-apply or silent conflict resolution. Worktrees/worker branches are retained, never silently deleted; use private run reports to inspect them. Supervisor extensions and synthetic final repair tasks remain sequential.
 - Parallel dispatch shares the original deadline, task, attempt and call/token limits. The positive token reserve is **an admission estimate**, not a provider-enforced cap; concurrent calls may overshoot the reported-token threshold together. No further work is dispatched after the threshold is reached, and a wave that exhausts budget cannot be integrated. Keep parallel mode disabled if that temporary overshoot is unacceptable. Calls also reserve capacity for reviews and final review.
-- A failed wave never bypasses acceptance. Unknown usage or uncertain side effects require a new metered run. Known rejected proposals can be inspected with owner guidance; parallel dispatch is disabled for that run. Resuming with new owner guidance abandons all unaccepted prepared proposals and continues serially. Existing version-2 run states remain readable/resumable under the same safety checks.
+- A failed wave never bypasses acceptance. Unknown usage or uncertain side effects require a new metered run. Known rejected proposals can be inspected with owner guidance; parallel dispatch is disabled for that run. Resuming with new owner guidance abandons all unaccepted prepared proposals and continues serially.
 
 ### Provider adapter contract
 
-Codex CLI remains the default. The core dispatches through a provider interface. For a different coding executor, an owner-installed, trusted wrapper can implement the version-1 JSON CLI contract:
+Codex CLI is the default provider. The core dispatches through a provider interface. For a different coding executor, an owner-installed, trusted wrapper can implement the version-1 JSON CLI contract:
 
 ```json
 {
@@ -175,7 +173,7 @@ The wrapper gets `--request /private/path/request.json` (version, role, model, s
 {"version":1,"value":{"status":"implemented","summary":"Updated feature","question":""},"usage":{"inputTokens":1200,"outputTokens":400}}
 ```
 
-The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. The existing `codex.models` map remains the role-model mapping for backwards compatibility, including for JSON CLI wrappers. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. This contract does not ship native Claude Code, GLM or other provider integrations; adapters need measured compatibility.
+The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. Role-specific models are configured through `codex.models`, including for JSON CLI wrappers. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. Other coding executors can integrate through this contract using a compatible trusted wrapper.
 
 ## How it works
 
@@ -204,7 +202,7 @@ The orchestrator owns the state machine, commands, budgets and commit operations
 
 The shipped rule set applies to all roles: search and reuse existing logic; avoid unnecessary duplication and hard-coded settings; use the simplest adequate design; minimize dependencies; respect type safety, architecture, existing public contracts and regression tests; do not swallow errors or weaken checks; consider privacy, security, accessibility and performance when relevant. The reviewer evaluates the applicable rules and rejects unsupported claims or deviations.
 
-Extend the baseline in `.autodev/rules.md` and existing `AGENTS.md`. These rules combine model-based review with deterministic project gates, not a magical guarantee against all bad code.
+Extend the baseline in `.autodev/rules.md` and existing `AGENTS.md`. Quality enforcement combines independent model-based review with deterministic project gates.
 
 ## Adaptive quality and regression prevention
 
@@ -229,14 +227,12 @@ Optional `quality` configuration adds targeted gates and domain context without 
 ```
 
 - Selection: declared domains plus risk signals from actual changed paths; path selectors are exact paths or directory prefixes, with OR within each list and AND across lists. No selector means always applicable. Domains: core, ui, security, data, integration, release, docs. Classification is heuristic; configure unconditional gates for mandatory project-wide invariants.
-- Scopes: inspection, command (legacy gates), unit, integration, browser, production-like, external. The owner labels actual commands honestly; mocked providers/devices are not external evidence. Never configure a gate that mutates production or external services.
+- Scopes: inspection, command (standard gates), unit, integration, browser, production-like, external. The owner labels actual commands honestly; mocked providers/devices are not external evidence. Never configure a gate that mutates production or external services.
 - Each final runtime criterion requires matching successful evidence on the final candidate tree: use `stage:"both"` for applicable runtime checks across multiple tasks. Task receipts on older trees are insufficient.
-- Optional cache: only successful deterministic task-stage unit/command gates, within the same run and exact Git tree, command and ID. Never cache legacy/final gates. Leave caching disabled for checks dependent on external state, ignored/generated files, environment or time.
+- Optional cache: only successful deterministic task-stage unit/command gates, within the same run and exact Git tree, command and ID. Never cache standard or final gates. Leave caching disabled for checks dependent on external state, ignored/generated files, environment or time.
 - Domain context is loaded only when relevant, in addition to the standard project memory and explicitly configured files. Duplicate content is omitted; oversized context fails closed. Keep domain documents concise.
 - Failed checks/reviews produce private incidents with a fingerprint, affected domains and checked tree. Repeating the same failure on the same candidate stops the repair loop. Accepted repairs link to the commit and reviewer evidence, generating proposed lessons for owner approval in `.autodev/lessons.md` and focused tests in the regression registry. No agent can automatically change protected memory or grant permissions.
 - Reports distinguish selected/skipped/reused gates, scopes, logs, acceptance claims and unresolved incidents. No new package dependencies, providers or deployment actions are introduced.
-
-Existing version-1 project configuration remains compatible. In-flight run state from v0.2 is not resumable under v0.3; retain its report and candidate branch, inspect it and start a fresh run from a validated commit.
 
 ## Project memory and configuration
 
@@ -253,7 +249,7 @@ Existing version-1 project configuration remains compatible. In-flight run state
 | `.autodev/lessons.md` | Confirmed recurring problems and prevention |
 | `.autodev/backlog.json` | Approved, prioritized goals |
 
-Running `init` again creates missing memory files; it never overwrites existing rules or config. Standard context files are included even in an older config. Context is bounded to avoid unbounded prompt growth.
+Running `init` again creates missing memory files; it never overwrites existing rules or config. Standard project memory is included automatically. Context is bounded to control prompt growth.
 
 Runtime history is recorded automatically in the Git common directory's `autodev/runs/`. It includes agent replies, process logs, accepted task evidence, repair findings and blocking questions. `autodev report [RUN_ID]` produces a readable private report. Review the report before promoting lessons and architectural decisions into canonical project documentation; agents cannot silently rewrite those protected files.
 
@@ -276,11 +272,11 @@ For continuous progress within a goal, all planned tasks run automatically. New 
 
 ## Budgets and model selection
 
-Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. The economy mode lowers existing caps; balanced and thorough modes keep the configured limits (you choose the models). A user-entered token cap is never allowed to exceed the project's configured ceiling.
+Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. Economy lowers run caps; Balanced, Quality First and Custom respect the configured ceilings. A user-entered token cap is never allowed to exceed the project's configured ceiling.
 
-The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.7; provider subscriptions and pricing differ.
+The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. Token budgets track reported usage, rather than monetary charges or subscription quotas.
 
-### Intelligent Resource Management (v0.7, opt-in)
+### Intelligent resource management
 
 Add this section to the **committed** project `.autodev/config.json`. Replace the placeholder IDs with actual models supported by your installed provider (the owner approves their relative capabilities; the orchestrator cannot infer model quality from a name):
 
@@ -305,14 +301,14 @@ Add this section to the **committed** project `.autodev/config.json`. Replace th
 ```
 
 - **Routing:** deterministic risk/complexity heuristics from task kind, criteria, goal, declared domains/paths and actual changed paths; documentation and narrow UI work can use cheaper models, uncertain work defaults to standard, integrations use advanced, security/data/release and critical goal keywords use premium. Repairs escalate; independent review uses at least standard, final review at least advanced. A high-risk classification persists across subsequent calls on that task. No extra classifier model call. Deterministic gates remain local commands. Parallel workers route independently and are metered by the parent.
-- **Modes:** Economy reduces existing global ceilings and may route narrowly scoped unit-test work more cheaply; Balanced is the default; Quality First raises model tiers, never ceilings; Custom uses the owner's configured estimates and model map with baseline routing. Legacy Thorough is an alias for Quality First with resources enabled. Without this section, existing model selection and run behavior are unchanged. Adaptive routing takes precedence over legacy role-specific model settings; interactive mode displays the committed tier IDs rather than prompting for ignored overrides.
+- **Modes:** Economy reduces existing global ceilings and may route narrowly scoped unit-test work more cheaply; Balanced is the default; Quality First raises model tiers, never ceilings; Custom uses the owner's configured estimates and model map with baseline routing. Thorough is an alias for Quality First when adaptive resource management is enabled. Without the `resources` section, models are selected by role. Adaptive routing takes precedence over role-specific settings; interactive mode displays the configured tier IDs.
 - **Monitoring:** record actual reported input/output totals, model, role/task, duration, prompt character count, and optional cached/reasoning counters when provided. Cached/reasoning counters are informational subsets, not added to totals. Per-task estimates aggregate development and review; overhead is grouped by role. Warn at the estimated consumption threshold and sustained average call rates (calls of at least one second). Stop after a call at the configured task stop ratio, before further work or acceptance, with an owner-visible reason. Global limits remain authoritative; no automatic reset on resume. Provider usage is reported after completion, so this is not live streaming, a hard token cap, billing cost, or subscription quota monitoring.
 - **Adaptive history:** median reported task usage from up to 20 recent successful local runs with matching tier-model mapping. At least three samples per risk level are required; historical warning estimates stay between 50% and 100% of the configured estimate. History never increases owner caps or authorizes cheaper critical models. Reports include per-model totals, call records, sample counts and advisories.
 - **Anti-loop and diminishing returns:** stop before rechecking a previously rejected task or final candidate tree (including A→B→A), or after three identical gate/review failure fingerprints across attempts. Existing attempt/call/time/task limits also apply. When mandatory evidence passes, optional suggestions are deferred in the private report, not auto-added to the approved backlog. Mandatory review findings and project rules still block.
-- **Definition of enough:** default UI target is approximate 90% fidelity, not pixel perfect, only when the owner has not explicitly specified stricter fidelity. This is a review policy, not an invented similarity measurement: a numeric visual score requires an owner-defined, applicable deterministic visual gate. Functional correctness, accessibility, security, regression tests and explicit acceptance criteria are never relaxed. No model self-score can substitute for a required receipt.
+- **Definition of enough:** default UI target is approximate 90% fidelity, not pixel perfect, only when the owner has not explicitly specified stricter fidelity. This is a review policy; a measured numeric visual score requires an owner-defined deterministic visual gate. Functional correctness, accessibility, security, regression tests and explicit acceptance criteria are never relaxed. No model self-score can substitute for a required receipt.
 - **Context:** preserve canonical project rules and exact criterion/gate IDs and artifact metadata; reuse existing domain context and exact-tree cache. Remove verbose successful command output from model prompts, keep a bounded tail of failed output with receipt/log identifiers. Full private command logs remain available. No silent truncation of mandatory rules or owner criteria; prompt characters are not token estimates.
 
-Risk inference is heuristic, not a semantic security guarantee. Declare critical domains and exact paths in project plans, configure required gates, and use only provider models whose actual capabilities you have validated. Existing provider and security contracts remain unchanged; adapters must honor the requested reviewer schema (including the advisory list when enabled). Resource stops require inspection and a new scoped metered run from a validated commit.
+Risk inference is heuristic, not a semantic security guarantee. Declare critical domains and exact paths in project plans, configure required gates, and use only provider models whose actual capabilities you have validated. Adapters must honor the requested reviewer schema, including the advisory list when enabled. Resource stops require inspection and a new scoped metered run from a validated commit.
 
 Task gates should be fast; final gates should cover the complete project. Keep focused checks near changed behaviors. Do not configure watch-mode commands as gates. Existing scripts execute only after starting a run, and are assumed trusted.
 
@@ -337,9 +333,9 @@ The planner inspects commits since the latest reachable stable SemVer tag (or ex
 - Read-only and workspace-write sandbox modes rely on the actual coding CLI and environment. Git hooks, project install scripts, MCP tools and untrusted repositories may execute code. Use a dedicated account/container without production credentials. Do not treat Git worktrees as a security sandbox.
 - Reports and logs may contain private source code or command output; never publish them without review.
 
-## Current limitations
+## Roadmap and releases
 
-v0.2 is an early local prototype, not a production-hardened multi-provider platform. Codex is the only implemented provider adapter; GLM and other agent adapters, automated browser QA, parallel scheduling, ongoing goal discovery, continuous queue integration, verified monetary budgeting and a web chat/dashboard are roadmap items. The current deterministic tests use a mock coding agent, so they do not prove real LLM quality or real-project integration. See [roadmap](docs/ROADMAP.md).
+See the [roadmap](docs/ROADMAP.md) for planned capabilities and the [changelog](CHANGELOG.md) for release history. The deterministic test suite exercises the orchestration engine with mock coding agents; validate real provider behavior and project-specific workflows before relying on them.
 
 ## Development
 
