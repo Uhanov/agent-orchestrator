@@ -278,7 +278,41 @@ For continuous progress within a goal, all planned tasks run automatically. New 
 
 Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. The economy mode lowers existing caps; balanced and thorough modes keep the configured limits (you choose the models). A user-entered token cap is never allowed to exceed the project's configured ceiling.
 
-The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.6; provider subscriptions and pricing differ.
+The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.7; provider subscriptions and pricing differ.
+
+### Intelligent Resource Management (v0.7, opt-in)
+
+Add this section to the **committed** project `.autodev/config.json`. Replace the placeholder IDs with actual models supported by your installed provider (the owner approves their relative capabilities; the orchestrator cannot infer model quality from a name):
+
+```json
+{
+  "resources": {
+    "mode": "balanced",
+    "models": {
+      "economy": "YOUR_FAST_MODEL",
+      "standard": "YOUR_GENERAL_MODEL",
+      "advanced": "YOUR_STRONG_MODEL",
+      "premium": "YOUR_CRITICAL_MODEL"
+    },
+    "taskTokens": {"low": 12000, "medium": 30000, "high": 60000, "critical": 100000},
+    "warningRatio": 0.8,
+    "stopRatio": 1.5,
+    "maxTokensPerSecond": 2000,
+    "visualTarget": 90,
+    "outputChars": 1500
+  }
+}
+```
+
+- **Routing:** deterministic risk/complexity heuristics from task kind, criteria, goal, declared domains/paths and actual changed paths; documentation and narrow UI work can use cheaper models, uncertain work defaults to standard, integrations use advanced, security/data/release and critical goal keywords use premium. Repairs escalate; independent review uses at least standard, final review at least advanced. A high-risk classification persists across subsequent calls on that task. No extra classifier model call. Deterministic gates remain local commands. Parallel workers route independently and are metered by the parent.
+- **Modes:** Economy reduces existing global ceilings and may route narrowly scoped unit-test work more cheaply; Balanced is the default; Quality First raises model tiers, never ceilings; Custom uses the owner's configured estimates and model map with baseline routing. Legacy Thorough is an alias for Quality First with resources enabled. Without this section, existing model selection and run behavior are unchanged. Adaptive routing takes precedence over legacy role-specific model settings; interactive mode displays the committed tier IDs rather than prompting for ignored overrides.
+- **Monitoring:** record actual reported input/output totals, model, role/task, duration, prompt character count, and optional cached/reasoning counters when provided. Cached/reasoning counters are informational subsets, not added to totals. Per-task estimates aggregate development and review; overhead is grouped by role. Warn at the estimated consumption threshold and sustained average call rates (calls of at least one second). Stop after a call at the configured task stop ratio, before further work or acceptance, with an owner-visible reason. Global limits remain authoritative; no automatic reset on resume. Provider usage is reported after completion, so this is not live streaming, a hard token cap, billing cost, or subscription quota monitoring.
+- **Adaptive history:** median reported task usage from up to 20 recent successful local runs with matching tier-model mapping. At least three samples per risk level are required; historical warning estimates stay between 50% and 100% of the configured estimate. History never increases owner caps or authorizes cheaper critical models. Reports include per-model totals, call records, sample counts and advisories.
+- **Anti-loop and diminishing returns:** stop before rechecking a previously rejected task or final candidate tree (including A→B→A), or after three identical gate/review failure fingerprints across attempts. Existing attempt/call/time/task limits also apply. When mandatory evidence passes, optional suggestions are deferred in the private report, not auto-added to the approved backlog. Mandatory review findings and project rules still block.
+- **Definition of enough:** default UI target is approximate 90% fidelity, not pixel perfect, only when the owner has not explicitly specified stricter fidelity. This is a review policy, not an invented similarity measurement: a numeric visual score requires an owner-defined, applicable deterministic visual gate. Functional correctness, accessibility, security, regression tests and explicit acceptance criteria are never relaxed. No model self-score can substitute for a required receipt.
+- **Context:** preserve canonical project rules and exact criterion/gate IDs and artifact metadata; reuse existing domain context and exact-tree cache. Remove verbose successful command output from model prompts, keep a bounded tail of failed output with receipt/log identifiers. Full private command logs remain available. No silent truncation of mandatory rules or owner criteria; prompt characters are not token estimates.
+
+Risk inference is heuristic, not a semantic security guarantee. Declare critical domains and exact paths in project plans, configure required gates, and use only provider models whose actual capabilities you have validated. Existing provider and security contracts remain unchanged; adapters must honor the requested reviewer schema (including the advisory list when enabled). Resource stops require inspection and a new scoped metered run from a validated commit.
 
 Task gates should be fast; final gates should cover the complete project. Keep focused checks near changed behaviors. Do not configure watch-mode commands as gates. Existing scripts execute only after starting a run, and are assumed trusted.
 

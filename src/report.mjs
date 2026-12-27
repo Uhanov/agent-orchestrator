@@ -62,6 +62,21 @@ export function renderReport(s) {
     }
     if(s.parallel.disabled) lines.push('- Parallel dispatch disabled after rejected or abandoned wave; retained worker worktrees require inspection.');
   }
+  if(s.resources) {
+    lines.push('', '## Intelligent resource management', '- Mode: '+s.config.resources.mode);
+    for(const c of s.resources.calls) lines.push('- Call '+c.n+' '+c.role+' ['+c.level+'/'+c.tier+'] '+oneLine(c.model)+'; task '+(c.taskIndex===null?'run':c.taskIndex+1)+'; '+(c.known?c.tokens:'unknown')+' tokens; '+c.elapsedMs+' ms; '+c.promptChars+' prompt characters');
+    const byModel=new Map();
+    for(const c of s.resources.calls) {
+      if(!byModel.has(c.model)) byModel.set(c.model,{calls:0,tokens:0,unknown:0});
+      const model=byModel.get(c.model);
+      model.calls++;model.tokens+=c.tokens;if(!c.known) model.unknown++;
+    }
+    for(const [model,stats] of byModel) lines.push('- Model '+oneLine(model)+': '+stats.calls+' calls, '+stats.tokens+' reported tokens, '+stats.unknown+' unknown calls');
+    for(const a of s.resources.alerts) lines.push('- '+oneLine(a.message));
+    for(const [level,h] of Object.entries(s.resources.history)) lines.push('- Historical '+level+': '+h.count+' successful task samples, median '+h.median+' reported tokens');
+    for(const a of s.resources.advisories) lines.push('- Deferred advisory (not authorized work): '+oneLine(a.text));
+    if(s.resources.stop) lines.push('- Stop: '+oneLine(s.resources.stop));
+  }
   if (s.question) lines.push('', '## Owner action',oneLine(s.question));
   lines.push('', 'Local report. Verify findings and redact private project details before sharing.');
   return lines.join('\n')+'\n';

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Opt-in owner-approved adaptive model tiers, conservative task/risk routing and repair escalation for both sequential and parallel calls.
+- Reported token monitoring, task estimates, rate/overspend alerts and fail-closed resource stops; local accepted-task medians and per-model reporting.
+- Candidate-cycle and persistent-failure detection, explicit enough policy and deferred optional reviewer advisories; mandatory quality evidence unchanged.
+- Compact gate context, economy/balanced/quality-first/custom modes, backwards-compatible configuration and provider usage details.
+- No dependencies added; no live provider billing or pixel-similarity measurement claimed.
+
 ## 0.6.0
 
 - Opt-in bounded parallel developer waves with topologically ordered dependencies, non-overlapping path claims and isolated worker worktrees.

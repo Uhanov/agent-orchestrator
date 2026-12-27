@@ -29,6 +29,7 @@ export async function callJsonCLI({role,config,cwd,directory,prompt,timeoutMs,sc
   const u=response?.usage;
   const known=Number.isSafeInteger(u?.inputTokens) && u.inputTokens>=0 && Number.isSafeInteger(u?.outputTokens) && u.outputTokens>=0 && Number.isSafeInteger(u.inputTokens+u.outputTokens);
   const usage={known,tokens:known?u.inputTokens+u.outputTokens:0};
-  if(!passed(result) || !response || response.version!==1) return {usage,error:'JSON CLI adapter failed or returned an invalid envelope; inspect local logs.'};
-  try {return {usage,value:validate(role,response.value)};} catch(error) {return {usage,error:error.message};}
+  const details=config.resources && known ? {usageDetails:Object.fromEntries(['inputTokens','outputTokens','cachedInputTokens','reasoningOutputTokens'].filter(k=>Number.isSafeInteger(u[k])&&u[k]>=0).map(k=>[k,u[k]]))} : {};
+  if(!passed(result) || !response || response.version!==1) return {...details,usage,error:'JSON CLI adapter failed or returned an invalid envelope; inspect local logs.'};
+  try {return {...details,usage,value:validate(role,response.value)};} catch(error) {return {...details,usage,error:error.message};}
 }

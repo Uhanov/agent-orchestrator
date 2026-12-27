@@ -56,17 +56,30 @@ The product is goal-driven development orchestration, not a replacement model. K
 ## v0.6.x — runtime extensions
 
 - Approved multi-goal integration candidates, richer dynamic dependency scheduling and finer resource locks.
-- Native provider integrations with measured sandbox/usage compatibility, hard cost reservation where supported and adaptive model selection.
+- Native provider integrations with measured sandbox/usage compatibility, hard cost reservation where supported.
 - Parallel validation of independent tests, conflict-resolution proposals and durable recovery of uncertain work.
 
-## v0.7 — interactive workspace
+## v0.7 — Intelligent Resource Management (implemented, opt-in)
+
+- Risk-aware model tiers, repair escalation, owner-configured modes and shared resource budgets.
+- Per-task and per-model reported usage, rate and overspend warnings, local successful-task medians.
+- Candidate-cycle/persistent-failure stops, explicit sufficient-quality policy, advisory backlog candidates and compact gate context.
+- Preserve mandatory acceptance and safety evidence, existing configs and parallel integration contracts.
+
+## v0.7.x — resource management extensions
+
+- Live streaming usage and cancellation where provider support is verified; exact cost pricing and subscription quota visibility when available.
+- Measured real-project routing quality, calibrated task complexity and richer progress signals beyond exact trees/failure fingerprints.
+- Project-owned visual similarity measurements and evaluation suites; more granular context accounting.
+
+## v0.8 — interactive workspace
 
 - Chat-first onboarding, goals, model and provider choices, run policies and budget controls.
 - Dashboard for plan, agents, worktree status, acceptance evidence, costs, decisions, queue and logs.
 - Pause, reprioritize, respond to decisions and resume; no silent change of autonomy mode.
 - CLI remains a first-class interface and supports automation without UI.
 
-## v0.8 — release and distribution
+## v0.9 — release and distribution
 
 - Opt-in PR workflow with external CI requirements and owner-defined merge policy.
 - Verified version and changelog generation, reviewed release notes, migration and rollback checks.

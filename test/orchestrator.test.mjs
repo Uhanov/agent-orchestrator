@@ -356,3 +356,60 @@ test('owner resume discards unaccepted prepared proposals instead of integrating
   assert.equal(resumed.parallel.disabled,true);
   assert.equal(resumed.completed.length,2);
 });
+
+const resourceModels={economy:'fast',standard:'standard',advanced:'strong',premium:'critical'};
+const resourceEnabled=c=>({...c,resources:{models:resourceModels}});
+test('resource routing measures calls, escalates repairs and defers optional findings',async()=>{
+  const p=await setup('repair',resourceEnabled);
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'ready',s.question);
+  const calls=s.resources.calls;
+  assert.equal(calls.reduce((n,c)=>n+c.tokens,0),s.reportedTokens);
+  assert.deepEqual(calls.filter(c=>c.role==='developer').map(c=>c.tier),['standard','advanced']);
+  assert.equal(calls[0].usageDetails.inputTokens,10);
+  assert.equal(s.resources.advisories.length,2);
+  assert.equal(s.tasks.length,1);
+});
+test('critical work routes to premium even in economy mode',async()=>{
+  const p=await setup('resource-critical',resourceEnabled);
+  const s=await startRun(p,'Fix feature',{mode:'economy'});
+  assert.equal(s.status,'ready',s.question);
+  assert.ok(s.resources.calls.filter(c=>c.taskIndex===0).every(c=>c.tier==='premium'));
+});
+test('simple task overspend warns and stops before review or commit; cannot reset on resume',async()=>{
+  const p=await setup('resource-docs',c=>({...c,resources:{models:resourceModels,taskTokens:{low:10}}}));
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'blocked');assert.match(s.question,/Resource stop/);
+  assert.equal(s.completed.length,0);
+  assert.equal(s.agentCalls,2);
+  assert.equal(s.resources.calls[1].tier,'economy');
+  assert.ok(s.resources.alerts.some(a=>a.kind==='budget-warning'));
+  await assert.rejects(resumeRun(p,s.id,'continue'),/Resource stop/);
+});
+test('resource anti-loop stops repeated rejected candidate before repeating gates',async()=>{
+  const p=await setup('always-fail',resourceEnabled);
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'blocked');assert.match(s.question,/Anti-loop/);
+  assert.equal(s.completed.length,0);
+  assert.equal(s.gateHistory.filter(h=>h.stage==='task').length,1);
+});
+test('adaptive parallel calls retain distinct task indices and count all worker usage',async()=>{
+  const p=await setup('parallel-happy',c=>resourceEnabled(parallelConfig(c)));
+  const s=await startRun(p,'Fix features');
+  assert.equal(s.status,'ready',s.question);
+  assert.deepEqual(s.resources.calls.filter(c=>c.role==='developer').map(c=>c.taskIndex),[0,1]);
+  assert.equal(s.resources.calls.reduce((n,c)=>n+c.tokens,0),s.reportedTokens);
+  assert.equal(s.completed.length,2);
+});
+test('adaptive JSON CLI adapter receives owner-selected model and reviewer schema',async()=>{
+  const adapter=fileURLToPath(new URL('./fixtures/fake-json-cli.mjs',import.meta.url));
+  const provider={kind:'json-cli',command:[process.execPath,adapter],trustedAdapter:true,capabilities:['read-only','workspace-write','structured-output','usage-reporting']};
+  const p=await setup('adapter-happy',c=>resourceEnabled({...c,provider}));
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'ready',s.question);
+  const review=s.resources.calls.find(c=>c.role==='reviewer');
+  const req=await readJson(join(p.dir,'runs',s.id,'logs',String(review.n).padStart(3,'0')+'-reviewer','request.json'));
+  assert.equal(req.model,review.model);
+  assert.ok(req.schema.required.includes('advisories'));
+  assert.equal(req.sandbox,'read-only');
+});

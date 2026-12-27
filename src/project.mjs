@@ -8,6 +8,7 @@ import { validateParallel } from './scheduler.mjs';
 import { supervisionConfig } from './supervisor.mjs';
 import { validateQA } from './qa.mjs';
 import { validateQuality } from './quality.mjs';
+import { resourceConfig } from './resources.mjs';
 import { detectProject } from './detect.mjs';
 
 export const STANDARD_CONTEXT_FILES = ['AGENTS.md', '.autodev/product.md', '.autodev/rules.md', '.autodev/architecture.md', '.autodev/decisions.md', '.autodev/roadmap.md', '.autodev/regressions.md', '.autodev/lessons.md'];
@@ -47,6 +48,7 @@ export function validateConfig(c) {
   supervisionConfig(c.supervision);
   validateParallel(c.parallel);
   validateProvider(c.provider,argv);
+  resourceConfig(c.resources);
   return c;
 }
 export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }

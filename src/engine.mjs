@@ -3,13 +3,14 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { execute, git, passed } from './process.mjs';
-import { atomicJson, readJson, validateConfig, getContext, selectGoal, runDir, acquireLock } from './project.mjs';
+import { atomicJson, readJson, validateConfig, getContext, selectGoal, runDir, acquireLock, listRuns } from './project.mjs';
 import { callProvider, rolePrompt, COMMIT_KINDS } from './roles.mjs';
 import { classify, selectGates, criteriaFor, finalCriteria, evidenceError, contextFiles } from './quality.mjs';
 import { runRuntimeGate, assertRuntimeArtifacts } from './qa.mjs';
 import { supervisionConfig, verifyFindings, validateExtension } from './supervisor.mjs';
 import { chooseWave, assertPathScope, makePatch, applyPatch } from './scheduler.mjs';
 import { applyPreferences } from './preferences.mjs';
+import { resourceConfig, route, createResourceState, recordCall, rejectCandidate, repeatedCandidate, recordAdvisories, compactReceipts, resourcePrompt } from './resources.mjs';
 
 class Blocked extends Error {}
 const assert = (condition, message) => { if (!condition) throw new Blocked(message); };
@@ -44,13 +45,43 @@ async function assertSnapshot(state, tree) {
 function session(project, state) {
   const directory = runDir(project, state.id), save = () => atomicJson(join(directory, 'state.json'), state);
   const remaining = () => new Date(state.deadlineAt).getTime() - Date.now();
+  const resources=resourceConfig(state.config.resources);
   function budget() {
+    assert(!state.resources?.stop,state.resources?.stop);
     assert(remaining() > 0, 'Run time budget exhausted.');
     assert(state.reportedTokens < state.config.limits.maxReportedTokens, 'Reported token budget reached.');
   }
-  function invoke(role,params,cwd,n) {
-    return callProvider({role,config:state.config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
-      prompt:rolePrompt(role,params),ensureGroupExit:cwd!==state.worktree,timeoutMs:Math.min(remaining(),state.config.limits.commandTimeoutSeconds*1000)});
+  async function invoke(role,params,cwd,n) {
+    let config=state.config, telemetry, prompt;
+    if(resources && state.resources) {
+      const taskIndex=role==='developer' || (role==='reviewer' && !params.final) ? (params.resourceTaskIndex??state.taskIndex) : null;
+      const task=taskIndex===null?null:state.tasks[taskIndex];
+      const paths=task?await changedPaths(cwd):params.final?await changedPaths(cwd,state.base):[];
+      const prior=state.resources.calls.filter(c=>c.taskIndex===taskIndex && taskIndex!==null);
+      const levels=['low','medium','high','critical'];
+      const minimumLevel=prior.reduce((l,c)=>levels.indexOf(c.level)>levels.indexOf(l)?c.level:l,'low');
+      const selected=route(resources,{role,task,domains:params.domains,paths,goal:state.goal,attempt:params.resourceTaskIndex!=null?1:Math.max(1,state.attempt),minimumLevel});
+      config={...config,codex:{...config.codex,models:{...config.codex.models,[role]:selected.model}}};
+      prompt=rolePrompt(role,{...params,checks:compactReceipts(params.checks,resources),baseline:compactReceipts(params.baseline,resources)})+resourcePrompt(resources);
+      if(role==='reviewer') prompt+='\nReturn advisories separately (at most 20 short optional suggestions). Findings are only mandatory defects or missing evidence; do not hide any mandatory defect in advisories. Pass still requires every mandatory criterion verified and zero findings.';
+      telemetry={n,role,taskIndex,...selected,promptChars:prompt.length};
+    } else prompt=rolePrompt(role,params);
+    const started=Date.now();
+    const res=await callProvider({role,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
+      prompt,resourceReview:!!telemetry,ensureGroupExit:cwd!==state.worktree,timeoutMs:Math.min(remaining(),state.config.limits.commandTimeoutSeconds*1000)});
+    if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:res.usage.tokens,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
+    return res;
+  }
+  function meter(res) {
+    state.reportedTokens += res.usage.tokens;
+    if (!res.usage.known) state.unknownUsageCalls++;
+    if(res.telemetry) recordCall(state.resources,resources,res.telemetry);
+  }
+  function checkCandidate(index,tree) {
+    if(state.resources && repeatedCandidate(state.resources,index,tree)) {
+      state.resources.stop='Anti-loop: previously rejected candidate tree for '+(index===null?'final acceptance':'task '+(index+1))+'; owner investigation required.';
+      throw new Blocked(state.resources.stop);
+    }
   }
   async function agent(role, params) {
     budget();
@@ -60,8 +91,7 @@ function session(project, state) {
     await save();
     const res = await invoke(role,params,state.worktree,n);
     state.inFlight = null;
-    state.reportedTokens += res.usage.tokens;
-    if (!res.usage.known) state.unknownUsageCalls++;
+    meter(res);
     await save();
     assert(!res.error, res.error);
     assert(res.usage.known, 'Agent usage was missing; stopped to avoid unmetered continuation.');
@@ -108,8 +138,16 @@ function session(project, state) {
     const stable = checks.filter(c => !c.passed).map(c => [c.id,c.code,c.timedOut]);
     const fingerprint = createHash('sha256').update(JSON.stringify([kind,stable.length ? stable : message])).digest('hex');
     const repeats = state.incidents.some(i => i.fingerprint === fingerprint && i.tree === tree && (kind.startsWith('final-') || i.taskIndex === state.taskIndex) && !i.resolvedBy);
+    if(state.resources) {
+      const index=kind.startsWith('final-')?null:state.taskIndex;
+      rejectCandidate(state.resources,index,tree);
+      const failures=state.incidents.filter(i=>i.fingerprint===fingerprint && (index===null?i.kind.startsWith('final-'):i.taskIndex===index && i.kind.startsWith('task-')) && !i.resolvedBy);
+      // Repeated identical blockers across distinct edits indicate diminishing returns.
+      if(failures.length>=2) state.resources.stop='Anti-loop: same failure persisted across three attempts; inspect root cause before continuing.';
+    }
     state.incidents.push({kind,message:String(message).slice(0,2000),at:now(),tree,domains,fingerprint,taskIndex:state.taskIndex, repeated:repeats});
     await save();
+    assert(!state.resources?.stop,state.resources?.stop);
     assert(!repeats, 'Repeated failure on unchanged candidate; owner investigation required: '+kind);
   }
   function resolveIncidents(commit, review, final = false) {
@@ -122,7 +160,7 @@ function session(project, state) {
   function recordGates(stage, tree, domains, skipped, checks) {
     state.gateHistory.push({stage,tree,domains,skipped,checks});
   }
-  const failEvidence = results => results.filter(r => !r.passed).map(r => JSON.stringify(r)).join('\n');
+  const failEvidence = results => (resources && state.resources ? compactReceipts(results,resources) : results).filter(r => !r.passed).map(r => JSON.stringify(r)).join('\n');
   const activeWave=()=>state.parallel?.activeWave==null?null:state.parallel.waves[state.parallel.activeWave];
   async function prepareWave(indices) {
     const wave={id:state.parallel.waves.length+1,base:state.expectedHead,status:'preparing',workers:[],startedAt:now()};
@@ -149,7 +187,7 @@ function session(project, state) {
         await assertBranch(workspace);
         assert(await clean(worktree),'Worker setup changed tracked or untracked project files.');
         const task=state.tasks[index],domains=classify(task.domains,task.paths);
-        calls.push({w,task,params:{goal:state.goal,context:await scopedContext(domains),domains,task,feedback:''}});
+        calls.push({w,task,params:{goal:state.goal,context:await scopedContext(domains),domains,task,feedback:'',resourceTaskIndex:index}});
         w.status='ready';
         state.inFlight='parallel-prepare';
         await save();
@@ -167,9 +205,9 @@ function session(project, state) {
         const w=calls[i].w;
         if(outcome.status==='rejected') {state.unknownUsageCalls++; uncertain=true; w.status='unknown'; error ||= 'Worker outcome uncertain: '+String(outcome.reason); continue;}
         const res=outcome.value;
-        state.reportedTokens+=res.usage.tokens;
+        meter(res);
         w.reportedTokens=res.usage.tokens;
-        if(!res.usage.known) {state.unknownUsageCalls++; uncertain=true; error ||= 'Worker usage missing; stopping.';}
+        if(!res.usage.known) {uncertain=true; error ||= 'Worker usage missing; stopping.';}
         if(res.error) error ||= res.error;
         if(res.value?.status==='blocked') error ||= res.value.question;
         w.status=res.error || res.value?.status==='blocked' || !res.usage.known ? 'blocked' : 'implemented';
@@ -254,6 +292,7 @@ function session(project, state) {
         // No-op tasks can be legitimate, but still must pass gates and an independent reviewer.
         await git(state.worktree, 'add', '-A');
         const tree = await git(state.worktree, 'write-tree');
+        checkCandidate(state.taskIndex,tree);
         const domains = classify(current.domains,paths);
         const criteria = criteriaFor(current,state.taskIndex);
         const {gates,skipped} = selectGates(state.config,'task',paths,domains);
@@ -289,6 +328,7 @@ function session(project, state) {
           assert(await clean(state.worktree), 'Commit hook changed the worktree; inspect manually.');
           state.inFlight = null;
         }
+        if(state.resources) recordAdvisories(state.resources,state.taskIndex,tree,review);
         resolveIncidents(state.expectedHead,review);
         state.completed.push({ domains, tree, title: current.title, commit: state.expectedHead, evidence: review.evidence, noChanges: !paths.length });
         if(worker) {
@@ -313,6 +353,7 @@ function session(project, state) {
     const baseDiff = await changedPaths(state.worktree, state.base);
     assert(!protectedChanges(baseDiff, state.config).length, 'Final branch contains protected changes.');
     const tree = await git(state.worktree, 'write-tree');
+    checkCandidate(null,tree);
     const domains = classify(state.tasks.flatMap(t => t.domains),baseDiff);
     const {gates,skipped} = selectGates(state.config,'final',baseDiff,domains);
     const checks = await commands('final', gates, tree);
@@ -332,6 +373,7 @@ function session(project, state) {
     if (review.verdict === 'blocked') throw new Blocked(review.findings.join('\n'));
     const rejection = evidenceError(criteria,review,receipts);
     if (rejection) { const message='Final independent review failed: ' + rejection; await incident('final-review',message,tree,domains); return message; }
+    if(state.resources) recordAdvisories(state.resources,null,tree,review);
     resolveIncidents(state.expectedHead,review,true);
     state.finalEvidence = review.evidence;
     return null;
@@ -474,6 +516,7 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
       status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
+    if(config.resources) state.resources=createResourceState(await listRuns(project),resourceConfig(config.resources));
     if (config.parallel) state.parallel={waves:[],activeWave:null,disabled:false};
     if (supervise) state.supervision = {limits:supervisionConfig(config.supervision),discoveryDone:false,findings:[],decisions:[],replans:0,pending:false};
     const s = session(project, state);
@@ -487,6 +530,7 @@ export async function resumeRun(project, id, answer) {
     const state = await readJson(join(runDir(project, id), 'state.json'));
     assert(state.version === 2, 'Older run state cannot be resumed safely; start a new run from a validated commit.');
     assert(state.status !== 'ready', 'Run already accepted.');
+    assert(!state.resources?.stop,state.resources?.stop);
     assert(!state.unknownUsageCalls, 'Prior agent usage is unknown; inspect and start a new metered run from a validated commit.');
     assert(!state.parallel || state.parallel.activeWave==null || state.parallel.waves[state.parallel.activeWave]?.status==='prepared','Incomplete parallel wave; inspect retained worktrees and start a new run.');
     assert(!state.inFlight, 'Previous command outcome is uncertain; inspect worktree and logs. Start a new run from a validated commit if needed.');
