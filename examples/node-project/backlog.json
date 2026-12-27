@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "state-regression-audit",
+      "title": "Audit and repair confirmed settings synchronization regressions",
+      "priority": 100,
+      "approved": false,
+      "acceptance": [
+        "Verify actual documented application behavior.",
+        "Fix only confirmed defects within the approved scope.",
+        "Add meaningful focused regression coverage."
+      ]
+    }
+  ]
+}

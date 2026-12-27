@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "contextFiles": [
+    "AGENTS.md",
+    ".autodev/product.md",
+    ".autodev/rules.md",
+    ".autodev/architecture.md",
+    ".autodev/decisions.md",
+    ".autodev/roadmap.md",
+    ".autodev/regressions.md",
+    ".autodev/lessons.md"
+  ],
+  "codex": {
+    "command": [
+      "codex"
+    ],
+    "models": {}
+  },
+  "setup": [
+    [
+      "npm",
+      "ci"
+    ]
+  ],
+  "checks": {
+    "task": [
+      [
+        "npm",
+        "run",
+        "lint"
+      ]
+    ],
+    "final": [
+      [
+        "npm",
+        "test"
+      ],
+      [
+        "npm",
+        "run",
+        "build"
+      ]
+    ]
+  },
+  "limits": {
+    "maxTasks": 5,
+    "maxAttemptsPerTask": 2,
+    "maxAgentCalls": 15,
+    "maxMinutes": 45,
+    "maxReportedTokens": 300000,
+    "commandTimeoutSeconds": 300
+  },
+  "protectedPaths": [
+    ".autodev",
+    "AGENTS.md",
+    ".gitmodules",
+    ".github/workflows",
+    "tools/agent-orchestrator",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    ".env",
+    ".env.production"
+  ]
+}

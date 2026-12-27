@@ -1,0 +1,135 @@
+import { mkdir, readFile, writeFile, rename, readdir, open, unlink, chmod, realpath } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join, resolve, isAbsolute, relative } from 'node:path';
+import { git } from './process.mjs';
+import { randomUUID } from 'node:crypto';
+import { detectProject } from './detect.mjs';
+
+export const STANDARD_CONTEXT_FILES = ['AGENTS.md', '.autodev/product.md', '.autodev/rules.md', '.autodev/architecture.md', '.autodev/decisions.md', '.autodev/roadmap.md', '.autodev/regressions.md', '.autodev/lessons.md'];
+export const DEFAULT_CONFIG = {
+  version: 1,
+  contextFiles: STANDARD_CONTEXT_FILES,
+  codex: { command: ['codex'], models: {} },
+  setup: [],
+  checks: { task: [], final: [] },
+  limits: { maxTasks: 5, maxAttemptsPerTask: 2, maxAgentCalls: 15, maxMinutes: 45, maxReportedTokens: 300000, commandTimeoutSeconds: 300 },
+  protectedPaths: ['.autodev', 'AGENTS.md', '.gitmodules', '.github/workflows', 'tools/agent-orchestrator', 'package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', '.env', '.env.production']
+};
+export const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+export async function atomicJson(path, data) {
+  const tmp = path + '.' + randomUUID() + '.tmp';
+  await writeFile(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+  await rename(tmp, path);
+}
+export function validateConfig(c) {
+  if (!c || c.version !== 1) throw new Error('Unsupported or missing config version');
+  const limits = c.limits;
+  for (const key of Object.keys(DEFAULT_CONFIG.limits)) {
+    if (!Number.isSafeInteger(limits?.[key]) || limits[key] < 1) throw new Error('Invalid limit: ' + key);
+  }
+  const argv = a => Array.isArray(a) && a.length > 0 && a.every(x => typeof x === 'string' && x.length > 0 && !x.includes('\0'));
+  if (!argv(c.codex?.command)) throw new Error('Invalid codex.command');
+  const validCommands = a => Array.isArray(a) && a.every(argv);
+  if (!validCommands(c.setup) || !validCommands(c.checks?.task) || !validCommands(c.checks?.final) || !c.checks.final.length) throw new Error('Configure setup/checks and at least one final check before running');
+  if (!c.codex.models || Object.values(c.codex.models).some(x => typeof x !== 'string' || !x.trim())) throw new Error('Invalid codex.models');
+  const paths = a => Array.isArray(a) && a.every(p => typeof p === 'string' && p.length && !isAbsolute(p) && !p.split(/[\\/]/).includes('..'));
+  if (!paths(c.contextFiles) || !paths(c.protectedPaths)) throw new Error('Paths must be relative to repository root');
+  return c;
+}
+export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }
+export async function openProject(path) {
+  const root = await projectRoot(path);
+  const dir = join(await git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'autodev');
+  await mkdir(join(dir, 'runs'), { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700);
+  return { root, dir };
+}
+export async function initProject(path, preset) {
+  const root = await projectRoot(path), dir = join(root, '.autodev');
+  await mkdir(dir, { recursive: true });
+  const detected = preset === 'generic' ? { setup: [], checks: { task: [], final: [] } } : await detectProject(root);
+  const config = { ...DEFAULT_CONFIG, setup: detected.setup, checks: detected.checks };
+  const files = {
+    'config.json': JSON.stringify(config, null, 2) + '\n',
+    'product.md': '# Product specification\n\nDocument user-visible behavior, constraints, non-goals and decisions here. Existing AGENTS.md remains authoritative.\n',
+    'rules.md': '# Project-specific engineering rules\n\nExtend the built-in quality policy with stack-specific conventions, naming, architecture, approved dependencies and test strategy.\n',
+    'architecture.md': '# Architecture\n\nDescribe boundaries, modules, dependencies, state ownership and integration points.\n',
+    'decisions.md': '# Decision log\n\nRecord important decisions, alternatives, rationale and date.\n',
+    'roadmap.md': '# Roadmap\n\nDescribe milestones and intended outcomes. Approved executable goals belong in backlog.json.\n',
+    'lessons.md': '# Lessons learned\n\nRecord confirmed recurring failure patterns and prevention strategies. Review run reports before adding new lessons.\n',
+    'regressions.md': '# Regression registry\n\nList invariants and reproducible scenarios that must remain working. Link each scenario to a test where possible.\n',
+    'backlog.json': JSON.stringify({ version: 1, goals: [] }, null, 2) + '\n'
+  };
+  const created = [];
+  for (const [file, contents] of Object.entries(files)) {
+    try { await writeFile(join(dir, file), contents, { flag: 'wx' }); created.push('.autodev/' + file); }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  return created;
+}
+export async function acquireLock(project) {
+  const file = join(project.dir, 'run.lock');
+  let handle;
+  try { handle = await open(file, 'wx', 0o600); }
+  catch (e) { if (e.code === 'EEXIST') throw new Error('Another run holds the project lock. If its process is definitely stopped, use unlock.'); throw e; }
+  await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
+  await handle.close();
+  return () => unlink(file);
+}
+export async function unlock(project) {
+  const file = join(project.dir, 'run.lock'), lock = await readJson(file);
+  if (!Number.isInteger(lock.pid) || lock.pid < 1) throw new Error('Invalid lock; inspect manually');
+  try { process.kill(lock.pid, 0); throw new Error('Lock owner process is still alive'); }
+  catch (e) { if (e.code !== 'ESRCH') throw e; }
+  await unlink(file);
+}
+export async function listRuns(project) {
+  const out = [];
+  for (const id of await readdir(join(project.dir, 'runs'))) {
+    const file = join(project.dir, 'runs', id, 'state.json');
+    if (existsSync(file)) out.push(await readJson(file));
+  }
+  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+export function runDir(project, id) {
+  if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error('Invalid run ID');
+  return join(project.dir, 'runs', id);
+}
+export async function getContext(root, files) {
+  let context = '';
+  for (const name of [...new Set([...STANDARD_CONTEXT_FILES, ...files])]) {
+    const path = resolve(root, name);
+    if (!existsSync(path)) continue;
+    const resolved = await realpath(path);
+    if (relative(root, resolved).startsWith('..')) throw new Error('Context file escapes repository: ' + name);
+    const content = await readFile(resolved, 'utf8');
+    if (content.length > 100_000) throw new Error('Context file too large: ' + name);
+    context += '\n--- ' + name + ' ---\n' + content + '\n';
+    if (context.length > 200_000) throw new Error('Combined context exceeds 200,000 characters; condense project memory.');
+  }
+  return context;
+}
+export async function selectGoal(project, explicit) {
+  if (typeof explicit === 'string' && explicit.trim()) return { id: null, title: explicit.trim(), acceptance: [] };
+  if (explicit && typeof explicit === 'object') {
+    if (typeof explicit.title !== 'string' || !explicit.title.trim() || !Array.isArray(explicit.acceptance) || !explicit.acceptance.every(x=>typeof x==='string' && x.trim())) throw new Error('Invalid interactive goal');
+    if (explicit.id != null) {
+      const current = await selectGoal(project);
+      if (current.id !== explicit.id || current.title !== explicit.title || JSON.stringify(current.acceptance)!==JSON.stringify(explicit.acceptance)) throw new Error('Backlog changed after confirmation; run chat again.');
+      return current;
+    }
+    return { id:null, title:explicit.title.trim(), acceptance:explicit.acceptance };
+  }
+  const backlog = await readJson(join(project.root, '.autodev', 'backlog.json'));
+  if (backlog.version !== 1 || !Array.isArray(backlog.goals)) throw new Error('Invalid backlog');
+  const ids = new Set();
+  for (const goal of backlog.goals) {
+    if (typeof goal.id !== 'string' || !goal.id || ids.has(goal.id) || typeof goal.title !== 'string' || !goal.title || typeof goal.approved !== 'boolean' || !Number.isFinite(goal.priority) || !Array.isArray(goal.acceptance) || !goal.acceptance.every(x => typeof x === 'string' && x.trim())) throw new Error('Invalid/duplicate backlog goal');
+    ids.add(goal.id);
+  }
+  const runs = await listRuns(project);
+  const processed = new Set(runs.filter(r => r.goal.id !== null).map(r => r.goal.id));
+  const goal = backlog.goals.filter(g => g.approved && !processed.has(g.id)).sort((a,b) => b.priority - a.priority)[0];
+  if (!goal) throw new Error('No new approved backlog goal; use --goal or resume an existing run');
+  return { id: goal.id, title: goal.title, acceptance: goal.acceptance };
+}

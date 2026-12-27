@@ -1,0 +1,165 @@
+# Agent Orchestrator
+
+**Describe an outcome. Let agents manage the development loop. Retain control of the result.**
+
+Agent Orchestrator is a dependency-free local CLI for bounded, goal-driven software development. Unlike a single coding-agent session, it coordinates planning, implementation, independent review, required checks, automatic repair, and final acceptance across a sequence of tasks.
+
+The core is language-agnostic. The initial execution adapter is Codex CLI. No hosted orchestration service or additional API subscription is required by this project, although the selected coding provider may charge for its own usage.
+
+## Quick start
+
+Requirements: Node.js 22+, Git, and an authenticated Codex CLI supporting noninteractive structured output, JSON events, and the declared sandbox modes.
+
+Add the repository as a Git submodule (use the actual repository URL), or run it from a separate checkout.
+
+```sh
+git submodule add https://github.com/Uhanov/agent-orchestrator.git tools/agent-orchestrator
+node tools/agent-orchestrator/src/cli.mjs init
+```
+
+The initializer suggests existing Node.js scripts and package-manager setup, Rust checks, or Go checks. It does **not** execute project commands or replace existing configuration. For other stacks, select `--preset generic` and configure checks manually. Always inspect the generated `.autodev/config.json`, including at least one terminating final check.
+
+```sh
+git add .gitmodules tools/agent-orchestrator .autodev
+git commit -m "chore: configure autonomous development"
+node tools/agent-orchestrator/src/cli.mjs chat
+```
+
+Alternatively, from a standalone cloned orchestrator directory run `npm link` to install the local `autodev` command, then work from the target project's root. This is a local package; npm registry publication is not implied.
+
+### Interactive session
+
+```text
+What outcome should be achieved?
+Acceptance criteria (optional)
+Planner model ID
+Developer model ID
+Reviewer model ID
+Run mode
+Maximum reported tokens
+Start autonomous run? [y/N]
+```
+
+The CLI asks for exact model IDs available in the user's configured Codex CLI. It remembers preferences locally; it does not invent model names or silently increase the project's cap. Press Enter to retain the proposed value. Input a blank goal to select an approved backlog entry. The interactive CLI works in a terminal, not a hosted chat UI.
+
+### Noninteractive use
+
+```sh
+autodev run --goal "Find and fix reproducible settings synchronization regressions"
+autodev run
+autodev status
+autodev report
+autodev resume RUN_ID --answer "The expected behavior is..."
+autodev release-plan
+```
+
+Use `--project /path/to/target` from anywhere. Without an explicit goal, the highest-priority not-yet-started approved backlog item is chosen. One run handles one goal and a bounded sequence of tasks. It does not merge or push.
+
+## How it works
+
+```mermaid
+flowchart TD
+  A[Owner goal and acceptance] --> B[Read-only planner]
+  B --> C[Developer in isolated worktree]
+  C --> D[Required task checks]
+  D --> E[Independent read-only review]
+  D -->|Fail| F[Bounded repair]
+  E -->|Fail| F
+  F --> C
+  E -->|Pass| G[Commit accepted task]
+  G -->|More tasks| C
+  G -->|All tasks| H[Full checks and goal-level review]
+  H -->|Fail, budget available| F
+  H -->|Pass| I[Local candidate ready]
+  B -->|Decision required| J[Ask owner]
+  C -->|Decision required| J
+  E -->|Decision required| J
+```
+
+The orchestrator owns the state machine, commands, budgets and commit operations. A model's assertion that tests passed is not enough. Required checks must pass and the independent reviewer must supply acceptance evidence. The checked snapshot cannot change during validation. An independent review is a separate agent invocation; it is not proof of correctness.
+
+### Baseline quality rules
+
+The shipped rule set applies to all roles: search and reuse existing logic; avoid unnecessary duplication and hard-coded settings; use the simplest adequate design; minimize dependencies; respect type safety, architecture, existing public contracts and regression tests; do not swallow errors or weaken checks; consider privacy, security, accessibility and performance when relevant. The reviewer evaluates the applicable rules and rejects unsupported claims or deviations.
+
+Extend the baseline in `.autodev/rules.md` and existing `AGENTS.md`. These rules combine model-based review with deterministic project gates, not a magical guarantee against all bad code.
+
+## Project memory and configuration
+
+| File | Purpose |
+| --- | --- |
+| `AGENTS.md` | Existing repository engineering guidance |
+| `.autodev/config.json` | Setup, checks, model settings, protected paths and limits |
+| `.autodev/product.md` | Product behavior, constraints, non-goals |
+| `.autodev/rules.md` | Stack-specific extensions to baseline rules |
+| `.autodev/architecture.md` | Boundaries, integration and state ownership |
+| `.autodev/decisions.md` | Important decisions and rationale |
+| `.autodev/roadmap.md` | Milestones and target outcomes |
+| `.autodev/regressions.md` | Invariants and regression tests |
+| `.autodev/lessons.md` | Confirmed recurring problems and prevention |
+| `.autodev/backlog.json` | Approved, prioritized goals |
+
+Running `init` again creates missing memory files; it never overwrites existing rules or config. Standard context files are included even in an older config. Context is bounded to avoid unbounded prompt growth.
+
+Runtime history is recorded automatically in the Git common directory's `autodev/runs/`. It includes agent replies, process logs, accepted task evidence, repair findings and blocking questions. `autodev report [RUN_ID]` produces a readable private report. Review the report before promoting lessons and architectural decisions into canonical project documentation; agents cannot silently rewrite those protected files.
+
+Example backlog:
+
+```json
+{
+  "version": 1,
+  "goals": [{
+    "id": "settings-regressions",
+    "title": "Find and fix confirmed settings regressions",
+    "priority": 100,
+    "approved": true,
+    "acceptance": ["Preserve documented behavior", "Add focused regression tests"]
+  }]
+}
+```
+
+For continuous progress within a goal, all planned tasks run automatically. New goals must be approved; unrelated improvements are not permission to change the product.
+
+## Budgets and model selection
+
+Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. The economy mode lowers existing caps; balanced and thorough modes keep the configured limits (you choose the models). A user-entered token cap is never allowed to exceed the project's configured ceiling.
+
+The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.2; provider subscriptions and pricing differ.
+
+Task gates should be fast; final gates should cover the complete project. Keep focused checks near changed behaviors. Do not configure watch-mode commands as gates. Existing scripts execute only after starting a run, and are assumed trusted.
+
+## Versioning
+
+Accepted task commits use Conventional Commit prefixes chosen as part of the task plan. For an established Git project:
+
+```sh
+autodev release-plan
+autodev release-plan --current 1.2.0 --from v1.2.0
+```
+
+The planner inspects commits since the latest reachable stable SemVer tag (or explicit baseline), suggests major/minor/patch/none, lists changes for release notes, and flags non-conventional commits for manual review. With no tag, it uses an explicit current version or the package version and reviews history. It does not modify the version, tag, changelog, publish, or deploy automatically. Confirm migrations, compatibility and rollback before releasing.
+
+## Safety and candidate integration
+
+- Target repo must be clean and committed at startup. Each run creates a separate local candidate worktree and branch.
+- Worktrees are persisted under `~/.agent-orchestrator/worktrees/` (override via `AUTODEV_WORKTREE_ROOT`).
+- Dependency manifests, environment files, project control files, agent instructions and orchestrator submodule are protected. Changing them requires owner intervention.
+- One active run per repository; an interrupted command with uncertain outcome is not automatically repeated. Stale lock removal checks the PID.
+- Neither agent nor orchestrator is authorized to merge, push or deploy. Review `git diff <base>...autodev/<run-id>` and merge deliberately when ready.
+- Read-only and workspace-write sandbox modes rely on the actual coding CLI and environment. Git hooks, project install scripts, MCP tools and untrusted repositories may execute code. Use a dedicated account/container without production credentials. Do not treat Git worktrees as a security sandbox.
+- Reports and logs may contain private source code or command output; never publish them without review.
+
+## Current limitations
+
+v0.2 is an early local prototype, not a production-hardened multi-provider platform. Codex is the only implemented provider adapter; GLM and other agent adapters, automated browser QA, parallel scheduling, ongoing goal discovery, continuous queue integration, verified monetary budgeting and a web chat/dashboard are roadmap items. The current deterministic tests use a mock coding agent, so they do not prove real LLM quality or real-project integration. See [roadmap](docs/ROADMAP.md).
+
+## Development
+
+```sh
+npm run check
+npm test
+```
+
+Contributions welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+MIT License.
