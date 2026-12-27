@@ -18,7 +18,22 @@ export function renderReport(s) {
     lines.push('', '## Gate receipts');
     for (const h of s.gateHistory) {
       lines.push('- '+h.stage+' '+h.tree.slice(0,12)+' domains: '+h.domains.join(', ')+'; skipped: '+(h.skipped.join(', ') || 'none'));
-      for (const c of h.checks) lines.push('  - '+c.id+' ['+c.scope+']: '+(c.passed ? 'PASS' : 'FAIL')+(c.reused ? ' (reused same tree)' : '')+'; log #'+c.seq);
+      for (const c of h.checks) {
+        lines.push('  - '+c.id+' ['+c.scope+']: '+(c.passed ? 'PASS' : 'FAIL')+(c.reused ? ' (reused same tree)' : '')+'; log #'+c.seq);
+        if(c.runtime) {
+          lines.push('    - Runtime readiness: '+(c.runtime.ready?'ready in '+c.runtime.readyMs+' ms':'not ready')+'; duration '+c.runtime.durationMs+' ms; server log: '+oneLine(c.runtime.serverLog));
+          for(const a of c.runtime.artifacts) lines.push('    - Artifact: '+oneLine(a.path)+' ('+a.bytes+' bytes; SHA-256 '+a.sha256+')');
+        }
+      }
+    }
+  }
+  const baseline = s.gateHistory?.find(h=>h.stage==='baseline');
+  if (baseline) {
+    const final = s.gateHistory.findLast(h=>h.stage==='final');
+    lines.push('', '## Runtime QA before / after (baseline is not acceptance)');
+    for (const before of baseline.checks) {
+      const after = final?.checks.find(c=>c.id===before.id && c.runtime);
+      lines.push('- '+before.id+': '+(before.passed?'PASS':'FAIL')+' → '+(after?(after.passed?'PASS':'FAIL'):'NOT VERIFIED')+' (baseline '+baseline.tree.slice(0,12)+'; final '+(final?.tree.slice(0,12)||'none')+')');
     }
   }
   const lessons = (s.incidents || []).filter(i => i.resolvedBy);

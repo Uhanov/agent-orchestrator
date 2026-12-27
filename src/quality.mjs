@@ -1,3 +1,5 @@
+import { validArtifactPath } from './qa.mjs';
+
 // Owner-configured additive gates; agent output never supplies executable commands.
 export const DOMAINS = ['core','ui','security','data','integration','release','docs'];
 export const SCOPES = ['inspection','command','unit','integration','browser','production-like','external'];
@@ -18,13 +20,17 @@ export function validateQuality(q, validArgv, validPaths) {
   const ids = new Set();
   if (q.gates !== undefined && !Array.isArray(q.gates)) throw new Error('Invalid quality.gates');
   for (const g of q.gates || []) {
-    if (!g || Object.keys(g).some(k => !['id','argv','stage','scope','paths','domains','cache'].includes(k)) ||
+    if (!g || Object.keys(g).some(k => !['id','argv','stage','scope','paths','domains','cache','runtime','artifacts'].includes(k)) ||
         typeof g.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(g.id) || g.id.startsWith('legacy-') || ids.has(g.id) ||
         !validArgv(g.argv) || !['task','final','both'].includes(g.stage) || !SCOPES.slice(1).includes(g.scope) ||
         (g.paths !== undefined && (!validPaths(g.paths) || !g.paths.length)) ||
         (g.domains !== undefined && (!Array.isArray(g.domains) || !g.domains.length || g.domains.some(d => !DOMAINS.includes(d)))) ||
         (g.cache !== undefined && typeof g.cache !== 'boolean') ||
-        (g.cache && !['unit','command'].includes(g.scope))) throw new Error('Invalid/duplicate quality gate: ' + g?.id);
+        (g.cache && !['unit','command'].includes(g.scope)) ||
+        (g.runtime !== undefined && typeof g.runtime !== 'boolean') ||
+        (g.runtime && (g.cache || !['browser','integration','production-like','command'].includes(g.scope))) ||
+        (g.artifacts !== undefined && (!g.runtime || !Array.isArray(g.artifacts) || g.artifacts.length>8 || new Set(g.artifacts).size!==g.artifacts.length || !g.artifacts.every(validArtifactPath))) ||
+        (g.runtime && g.scope==='browser' && !g.artifacts?.length)) throw new Error('Invalid/duplicate quality gate: ' + g?.id);
     ids.add(g.id);
   }
   if (q.contextByDomain !== undefined && (!q.contextByDomain || typeof q.contextByDomain !== 'object' || Array.isArray(q.contextByDomain) || Object.entries(q.contextByDomain).some(([d,p]) => !DOMAINS.includes(d) || !validPaths(p)))) throw new Error('Invalid quality.contextByDomain');

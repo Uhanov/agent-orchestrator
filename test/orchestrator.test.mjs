@@ -255,3 +255,22 @@ test('supervision limits validated; prior unmetered run cannot be resumed',async
   assert.equal(s.status,'blocked'); assert.equal(s.unknownUsageCalls,1);
   await assert.rejects(resumeRun(p,s.id,'continue'),/usage is unknown/);
 });
+test('runtime QA baseline fails on original tree, candidate gates rerun and final receipt is fresh',{skip:process.platform==='win32'},async()=>{
+  const server=[process.execPath,'-e',"require('http').createServer((req,res)=>res.end(require('fs').readFileSync('feature.txt'))).listen(Number(process.env.PORT),process.env.HOST)"];
+  const scenario=[process.execPath,'-e',"(async()=>{const text=await (await fetch(process.env.AUTODEV_BASE_URL)).text();require('fs').writeFileSync(require('path').join(process.env.AUTODEV_QA_ARTIFACT_DIR,'response.json'),JSON.stringify({text}));if(text!=='ok')process.exit(1)})()"];
+  const p=await setup('qa-feature',c=>({...c,qa:{start:server,readyPath:'/health',readyTimeoutSeconds:3,baseline:true},quality:{gates:[{id:'qa-feature',argv:scenario,stage:'both',scope:'integration',runtime:true,artifacts:['response.json']}]}}));
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'ready',s.question);
+  const [before,task,final]=s.gateHistory;
+  assert.equal(before.stage,'baseline');assert.equal(before.checks[0].passed,false);
+  assert.equal(task.checks.at(-1).passed,true);assert.equal(final.checks.at(-1).passed,true);
+  assert.notEqual(before.tree,final.tree);
+  assert.notEqual(task.checks.at(-1).seq,final.checks.at(-1).seq);
+  assert.equal(JSON.parse(await readFile(before.checks[0].runtime.artifacts[0].path,'utf8')).text,'old');
+  assert.equal(JSON.parse(await readFile(final.checks.at(-1).runtime.artifacts[0].path,'utf8')).text,'ok');
+  const taskOnly=await setup('qa-feature',c=>({...c,qa:{start:server,readyPath:'/health',readyTimeoutSeconds:3},quality:{gates:[{id:'qa-feature',argv:scenario,stage:'task',scope:'integration',runtime:true,artifacts:['response.json']}]}}));
+  const blocked=await startRun(taskOnly,'Fix feature');
+  assert.equal(blocked.status,'blocked');
+  assert.match(blocked.question,/Required verification scope unavailable on final tree/);
+  assert.equal(blocked.finalEvidence,undefined);
+});

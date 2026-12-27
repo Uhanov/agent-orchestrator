@@ -33,11 +33,16 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Approved backlog dependencies, queue status, exact accepted commit integration checks and shared budgets.
 - Existing CLI chat plus supervised mode; private reports of findings and decisions.
 
-## v0.5 — autonomous QA and knowledge
+## v0.5 — autonomous runtime QA (implemented)
 
-- Functional browser QA, accessibility, visual comparison and screenshot/video evidence. Never claim a visual check based on a static build.
-- Isolated runtime per worktree, app lifecycle, logs and metrics, reproducers and before/after evidence.
-- Extend path/domain selection to dependency-graph impact mapping and environment/dependency-aware cache.
+- Owner-configured browser/integration/runtime gates, fresh local application per gate, bounded loopback readiness and cleanup.
+- Optional before-fix baseline, scoped logs and hashed artifacts, final-tree runtime receipts; no cache or acceptance from baseline.
+- Project-owned Playwright integration example and real HTTP fixture checks; no required browser dependency.
+
+## v0.5.x — deeper QA and knowledge
+
+- Generic browser exploration, accessibility, visual comparison and screenshot/video interpretation beyond project-owned scenarios.
+- Application-specific fixture/data isolation and performance thresholds; dependency-graph impact mapping.
 - Owner-reviewed learning approval, cross-run metrics and eval suites; real project pilot.
 - Goal-level checkpoints, safe pause/cancel and budget-aware recovery.
 

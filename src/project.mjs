@@ -4,6 +4,7 @@ import { join, resolve, isAbsolute, relative } from 'node:path';
 import { git, execute, passed } from './process.mjs';
 import { randomUUID } from 'node:crypto';
 import { supervisionConfig } from './supervisor.mjs';
+import { validateQA } from './qa.mjs';
 import { validateQuality } from './quality.mjs';
 import { detectProject } from './detect.mjs';
 
@@ -37,6 +38,10 @@ export function validateConfig(c) {
   const paths = a => Array.isArray(a) && a.every(p => typeof p === 'string' && p.length && !isAbsolute(p) && !p.split(/[\\/]/).includes('..'));
   if (!paths(c.contextFiles) || !paths(c.protectedPaths)) throw new Error('Paths must be relative to repository root');
   validateQuality(c.quality, argv, paths);
+  validateQA(c.qa, argv);
+  const runtimeGates = c.quality?.gates?.filter(g=>g.runtime) || [];
+  if (runtimeGates.length && !c.qa) throw new Error('Runtime gates require qa configuration');
+  if (c.qa?.baseline && !runtimeGates.length) throw new Error('QA baseline requires runtime gates');
   supervisionConfig(c.supervision);
   return c;
 }

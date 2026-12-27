@@ -22,7 +22,7 @@ if (props.findings && !props.verdict) {
   const extend=['supervised-extend','supervisor-duplicate','supervisor-limit'].includes(scenario) && checkpoint.plannedTasks.length===1;
   result=scenario === 'supervisor-blocked' ? {action:'blocked',reason:'Product decision needed',tasks:[],question:'Approve expected value?'} : {action:extend?'extend':'finish',reason:extend?'Additional validation necessary':'Ready for final checks',tasks:extend?[extension]:[],question:''};
 } else if (props.tasks) {
-  result = scenario === 'decision' && !prompt.includes('approved detail') ? { status:'blocked', tasks:[], question:'Need detail?' } : { status:'ready', tasks:[{ title:'Fix feature', description:'Write the correct value', kind:'fix', domains:scenario === 'scoped-context' ? ['ui'] : [], goalCriteria:scenario === 'omit-goal' ? [] : JSON.parse(prompt.split('Goal: ')[1].split('\nProject context:')[0]).acceptance.map((_,i)=>i+1), acceptance:[{description:'feature equals ok',scope:scenario === 'typed' || scenario === 'fake-evidence' ? 'unit' : 'inspection'}] }], question:'' };
+  result = scenario === 'decision' && !prompt.includes('approved detail') ? { status:'blocked', tasks:[], question:'Need detail?' } : { status:'ready', tasks:[{ title:'Fix feature', description:'Write the correct value', kind:'fix', domains:scenario === 'scoped-context' ? ['ui'] : [], goalCriteria:scenario === 'omit-goal' ? [] : JSON.parse(prompt.split('Goal: ')[1].split('\nProject context:')[0]).acceptance.map((_,i)=>i+1), acceptance:[{description:'feature equals ok',scope:scenario === 'qa-feature' ? 'integration' : scenario === 'typed' || scenario === 'fake-evidence' ? 'unit' : 'inspection'}] }], question:'' };
 } else if (props.summary) {
   if (scenario === 'protected') await writeFile('.autodev/config.json', '{}');
   const existing = await readFile('feature.txt','utf8');
@@ -32,7 +32,7 @@ if (props.findings && !props.verdict) {
 } else {
   result = scenario === 'review-reject' && !prompt.includes('FINAL goal-level') && (await readFile('feature.txt','utf8')) === 'ok'
     ? { verdict:'fail', findings:['Independent rejection'], evidence:[],lesson:'' }
-    : { verdict:'pass', findings:[], lesson:'Check the incorrect feature value with a focused regression assertion.', evidence:JSON.parse(prompt.split('Exact criterion IDs and scopes: ')[1].split('\nGate results: ')[0]).map(c => ({id:c.id,scope:c.scope,status:'verified',details:'Read feature and tests',checkIds:c.scope === 'unit' ? [scenario === 'fake-evidence' ? 'invented' : 'unit-feature'] : []})) };
+    : { verdict:'pass', findings:[], lesson:'Check the incorrect feature value with a focused regression assertion.', evidence:JSON.parse(prompt.split('Exact criterion IDs and scopes: ')[1].split('\nGate results: ')[0]).map(c => ({id:c.id,scope:c.scope,status:'verified',details:'Read feature and tests',checkIds:c.scope === 'integration' ? ['qa-feature'] : c.scope === 'unit' ? [scenario === 'fake-evidence' ? 'invented' : 'unit-feature'] : []})) };
 }
 await writeFile(path, JSON.stringify(result));
 if (scenario !== 'no-usage') console.log(JSON.stringify({ type:'turn.completed', usage:{ input_tokens: 10, output_tokens: 5 } }));

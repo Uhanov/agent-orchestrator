@@ -1,8 +1,24 @@
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { dirname } from 'node:path';
 
-export async function execute(argv, { cwd, timeoutMs = 60_000, maxBytes = 8 * 1024 * 1024, log, env = process.env } = {}) {
+export function groupExists(pid) {
+  try { process.kill(-pid,0); return true; }
+  catch(e) { if(e.code==='ESRCH') return false; throw e; }
+}
+export async function stopGroup(pid) {
+  if (!pid || !groupExists(pid)) return;
+  const signal=s=>{try {process.kill(-pid,s);} catch(e){if(e.code!=='ESRCH') throw e;}};
+  for (const [sig,wait] of [['SIGTERM',750],['SIGKILL',500]]) {
+    signal(sig);
+    const until=Date.now()+wait;
+    while(groupExists(pid) && Date.now()<until) await sleep(25);
+    if(!groupExists(pid)) return;
+  }
+  throw new Error('QA process-group cleanup uncertain; inspect before resuming.');
+}
+export async function execute(argv, { cwd, timeoutMs = 60_000, maxBytes = 8 * 1024 * 1024, log, env = process.env, ensureGroupExit = false } = {}) {
   if (!Array.isArray(argv) || argv.length === 0 || !argv.every(x => typeof x === 'string')) throw new Error('Expected argv array');
   let child;
   const output = { stdout: '', stderr: '', code: null, timedOut: false, overflow: false, interrupted: false };
@@ -33,6 +49,11 @@ export async function execute(argv, { cwd, timeoutMs = 60_000, maxBytes = 8 * 10
     child.once('error', error => { cleanup(); reject(error); });
     child.once('close', code => { cleanup(); output.code = code; resolve(); });
   });
+  if (ensureGroupExit && process.platform!=='win32' && child.pid && groupExists(child.pid)) {
+    await stopGroup(child.pid);
+    output.code=1;
+    output.stderr+='\nScenario left background processes; cleaned up and rejected.';
+  }
   if (log) {
     await mkdir(dirname(log), { recursive: true, mode: 0o700 });
     await writeFile(log, JSON.stringify(output, null, 2), { mode: 0o600 });

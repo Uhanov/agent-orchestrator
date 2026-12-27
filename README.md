@@ -92,6 +92,46 @@ Approved backlog goals can declare `"dependsOn": ["earlier-goal-id"]`. The queue
 
 This release provides source-based discovery and bounded sequential replanning at clean checkpoints. Browser QA, mid-task replanning, parallel work, durable recovery of uncertain operations, multi-goal integration and provider-level cost reservation remain future work.
 
+## Autonomous runtime QA (v0.5)
+
+A runtime gate is an additive quality gate that starts a fresh local application, waits for an HTTP readiness endpoint, runs an owner-defined scenario, captures declared artifacts, and terminates the process group. It uses the same worktree, time budget, gate receipts and independent review as other checks. No browser framework is installed by the orchestrator.
+
+Example for a Vite application that already has Playwright configured (adapt the commands, readiness path and actual scenarios to your project):
+
+```json
+{
+  "qa": {
+    "start": ["npm", "run", "dev", "--", "--host", "{host}", "--port", "{port}", "--strictPort"],
+    "readyPath": "/",
+    "readyTimeoutSeconds": 30,
+    "baseline": true
+  },
+  "quality": {
+    "gates": [
+      {
+        "id": "browser-journey",
+        "scope": "browser",
+        "stage": "both",
+        "runtime": true,
+        "argv": ["npm", "run", "test:e2e"],
+        "artifacts": ["home.png"],
+        "domains": ["ui"]
+      }
+    ]
+  }
+}
+```
+
+- Runtime commands receive a generated loopback `AUTODEV_BASE_URL`, `HOST`, `PORT`, `NODE_ENV=test` and private `AUTODEV_QA_ARTIFACT_DIR`. Standalone start argv tokens `{host}`, `{port}`, `{baseUrl}` are substituted without shell interpolation. Startup scripts must honor the interface and fail on port conflict. The port is selected dynamically, not reserved through application startup.
+- Readiness is a bounded HTTP 2xx probe on loopback; redirects are not followed. Each gate has a fresh runtime and output directory. Commands may not daemonize; cleanup uncertainty blocks the run. POSIX is supported; runtime QA fails closed on Windows.
+- The runtime environment inherits a small toolchain allowlist, not arbitrary secret environment variables; optional `qa.env` supplies explicit fixture settings. This is process/worktree isolation, **not an OS/network sandbox**. Use trusted commands, disposable databases and mock integrations; do not use production credentials or services. Commands must bind only to loopback.
+- Browser gates must declare at least one artifact; other runtime gates may declare up to eight relative file paths. Artifacts must be nonempty regular files (up to 20 MiB each), under the private artifact directory, without symlink/hardlink escapes. Receipts store sizes and SHA-256 hashes, verified again before acceptance. A hash is provenance, **not a visual quality verdict**.
+- Optional baseline runs all configured runtime gates on the original tree before planning. Failed baseline scenarios are evidence for discovery/planning, not acceptance. Runtime gates are never cached; final acceptance requires a fresh final-stage runtime receipt for runtime verification (use `stage:"both"` for affected criteria).
+- Readiness time, elapsed scenario/lifecycle time, server log, scenario log and artifact references are in private run history and report. Never share unredacted artifacts.
+- [Browser example](examples/browser-qa/) uses an existing target project's Playwright installation. It is a starting point, not comprehensive UX coverage: extend with real journeys, accessibility assertions, screenshots and video/trace capture. A reviewer must inspect relevant evidence before making visual claims.
+
+Without a `qa` config, existing commands and configs retain their prior behavior. The application and scenario runner are provided by the target project; generic autonomous visual exploration, visual diffing, and production-like data isolation are not inferred automatically.
+
 ## How it works
 
 ```mermaid
@@ -193,7 +233,7 @@ For continuous progress within a goal, all planned tasks run automatically. New 
 
 Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. The economy mode lowers existing caps; balanced and thorough modes keep the configured limits (you choose the models). A user-entered token cap is never allowed to exceed the project's configured ceiling.
 
-The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.4; provider subscriptions and pricing differ.
+The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.5; provider subscriptions and pricing differ.
 
 Task gates should be fast; final gates should cover the complete project. Keep focused checks near changed behaviors. Do not configure watch-mode commands as gates. Existing scripts execute only after starting a run, and are assumed trusted.
 

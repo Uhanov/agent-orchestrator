@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Owner-configured runtime quality gates: isolated per-gate local application, bounded HTTP readiness, fresh scenario execution, process-group cleanup and private logs.
+- Optional original-tree QA baseline, fresh final runtime receipts, scoped artifact paths, SHA-256 verification before acceptance and no runtime cache.
+- Runtime environment allowlist and explicit fixture variables, argv-only dynamic port substitution, Playwright integration example.
+- Real local HTTP lifecycle tests and negative-path evidence/cleanup tests; no new dependencies.
+
 ## 0.4.0
 
 - Opt-in supervised development: read-only discovery with committed source provenance and deduplication; bounded append-only checkpoint replanning.
