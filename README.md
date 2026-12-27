@@ -12,6 +12,8 @@ Requirements: Node.js 22+, Git, and an authenticated Codex CLI or a trusted codi
 
 Add the repository as a Git submodule, or run it from a separate checkout.
 
+To let a coding agent handle setup and launch through its terminal tool, use the [AI-assisted setup prompt](docs/AI_BOOTSTRAP.md). The agent still needs access to a configured provider CLI to run orchestration.
+
 ```sh
 git submodule add https://github.com/Uhanov/agent-orchestrator.git tools/agent-orchestrator
 node tools/agent-orchestrator/src/cli.mjs init
