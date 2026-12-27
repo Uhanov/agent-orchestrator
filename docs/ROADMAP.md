@@ -74,6 +74,7 @@ The product is goal-driven development orchestration, not a replacement model. K
 
 ## v0.8 — interactive workspace
 
+- Implemented foundation: read-only `autodev doctor` checks local config validation, mandatory final-check presence and selected provider-command availability without running project checks, installers, providers or models.
 - Chat-first onboarding, goals, model and provider choices, run policies and budget controls.
 - Dashboard for plan, agents, worktree status, acceptance evidence, costs, decisions, queue and logs.
 - Pause, reprioritize, respond to decisions and resume; no silent change of autonomy mode.

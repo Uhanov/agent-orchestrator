@@ -96,7 +96,7 @@ export async function runRuntimeGate({gate,config,cwd,directory,timeoutMs}) {
     } else result=failed('QA readiness failed: '+(serverError || (closed?'server exited':overflow?'server output limit':interrupted?'interrupted':'deadline exceeded')));
   } finally {
     try {
-      await stopGroup(child.pid);
+      await stopGroup(child.pid,child);
       await Promise.race([done,sleep(1000)]);
       if(!closed) throw new Error('QA runtime cleanup uncertain; inspect process group before resuming.');
     } finally {
