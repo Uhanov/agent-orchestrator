@@ -1,6 +1,6 @@
 # Set up Agent Orchestrator with a coding agent
 
-You can ask a coding agent that has access to your project workspace and terminal to install and configure the submodule, prepare one approved goal, and start a run. Paste the prompt below into the agent while the target project is open.
+You can ask a coding agent that has access to your project workspace and terminal to install and configure the submodule, then run the outcome you gave it. Paste the prompt below into the agent while the target project is open.
 
 Before starting, ensure the project is a Git repository. The agent must preserve local edits and stop if a needed provider CLI is unavailable or unauthenticated.
 
@@ -19,17 +19,17 @@ TOKEN LIMIT: [optional; never exceed the project's configured ceiling]
 2. Check whether tools/agent-orchestrator is already a submodule. If absent, add https://github.com/Uhanov/agent-orchestrator.git at that path. If present, initialize it with git submodule update --init --recursive. Do not update it to a newer commit unless I explicitly ask.
 3. Check for .autodev/config.json. If missing, run node tools/agent-orchestrator/src/cli.mjs init. Review every proposed setup and check command against the project scripts and docs. Do not guess scripts, weaken required checks, or continue if a terminating final check is unavailable. Use --preset generic only if the automatic preset is unsuitable, and explain what must be configured.
 4. Ask me for any unresolved product behavior, provider/model, or budget decision. Do not invent model IDs, access credentials, prices, or acceptance requirements. Keep critical work on a capable owner-approved model. Do not change project code during setup.
-5. Check .autodev/backlog.json. Add the OUTCOME as one approved goal with concrete, testable acceptance criteria if it is not already present. Preserve other goals and existing project conventions. Keep this goal scoped to the requested outcome.
-6. Show the setup and backlog diff. If the project was clean before setup and the changes are limited to the submodule/config/backlog setup, commit those setup files with a clear message. Never include unrelated changes.
+5. Run this one task directly with --goal; do not create or edit a backlog entry for a one-off request. Add a backlog item only if I explicitly ask to save the goal for later.
+6. Show any setup diff. If the project was clean before setup and the changes are limited to the submodule/config setup, commit those setup files with a clear message. Never include unrelated changes.
 7. Confirm that the configured provider command is installed and authenticated. A coding agent currently open in this editor is not automatically a provider adapter: the orchestrator invokes the configured CLI or trusted JSON CLI wrapper. If that executable is unavailable, stop and tell me what is missing.
-8. Start the selected approved goal with node tools/agent-orchestrator/src/cli.mjs run. Do not start a second run if one is active. If the run blocks, show the question and wait for my answer; do not silently relax the budget, checks, scope, or safety rules.
+8. Start the requested outcome with node tools/agent-orchestrator/src/cli.mjs run --goal "[the OUTCOME above]". Do not start a second run if one is active. If the run blocks, show the question and wait for my answer; do not silently relax the budget, checks, scope, or safety rules.
 9. When the run finishes, show its status, candidate branch, checks, token usage, and the command to inspect its report. Do not push, merge, or deploy. Leave integration of the candidate branch to me.
 ```
 
-The prompt deliberately asks for only decisions the agent cannot safely infer. For a known backlog goal, omit the OUTCOME text and ask the agent to run the next approved backlog item.
+The prompt deliberately asks for only decisions the agent cannot safely infer. Backlog entries are optional and are only needed when you want to save goals for future runs. To run a saved approved backlog goal, omit --goal and use node tools/agent-orchestrator/src/cli.mjs run.
 
 ## What the agent can do
 
-The coding agent can use its terminal tool to run the setup and orchestration commands, review generated configuration, create a backlog entry, and summarize the run. The orchestrator itself still needs an installed, authenticated provider CLI (Codex CLI by default) or a trusted JSON CLI adapter. Merely opening another coding agent does not make that agent available as an orchestrator provider.
+The coding agent can use its terminal tool to run the setup and orchestration commands, review generated configuration, launch the requested goal directly, and summarize the run. The orchestrator itself still needs an installed, authenticated provider CLI (Codex CLI by default) or a trusted JSON CLI adapter. Merely opening another coding agent does not make that agent available as an orchestrator provider.
 
 The orchestrator creates a local candidate branch and worktree. It does not merge or push the candidate. Inspect its final diff and report, then integrate the branch deliberately.
