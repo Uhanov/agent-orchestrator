@@ -10,41 +10,42 @@ The core is language-agnostic and supports Codex CLI and trusted JSON CLI provid
 
 Requirements: Node.js 22+, Git, and an authenticated Codex CLI or a trusted coding provider implementing the [JSON CLI contract](#provider-adapter-contract).
 
-Add the repository as a Git submodule, or run it from a separate checkout.
+### AI coding chat (recommended)
 
-To let a coding agent handle setup and launch through its terminal tool, use the [AI-assisted setup prompt](docs/AI_BOOTSTRAP.md). The agent still needs access to a configured provider CLI to run orchestration.
+Open your project in a coding agent that can read and edit the workspace and run terminal commands. Ask it to install and configure Agent Orchestrator, then run your task:
+
+```text
+Set up Agent Orchestrator in this project using tools/agent-orchestrator/docs/AI_BOOTSTRAP.md, then run this task: [describe the outcome]
+```
+
+The agent can add the submodule, inspect project rules, initialize and review the checks configuration, and start the task directly without creating a backlog entry. For the full reusable prompt and safety steps, see the [AI-assisted setup guide](docs/AI_BOOTSTRAP.md).
+
+The orchestrator still needs an authenticated provider CLI, such as Codex CLI, or a trusted JSON CLI adapter. An AI chat with workspace access does not automatically make its model available as an orchestrator provider.
+
+### Command line
+
+Add the repository as a Git submodule once, then initialize the project configuration:
 
 ```sh
 git submodule add https://github.com/Uhanov/agent-orchestrator.git tools/agent-orchestrator
 node tools/agent-orchestrator/src/cli.mjs init
 ```
 
-The initializer suggests existing Node.js scripts and package-manager setup, Rust checks, or Go checks. It does **not** execute project commands or replace existing configuration. For other stacks, select `--preset generic` and configure checks manually. Always inspect the generated `.autodev/config.json`, including at least one terminating final check.
+If the submodule is already recorded in the project, initialize it with `git submodule update --init --recursive` instead. The initializer suggests existing Node.js scripts and package-manager setup, Rust checks, or Go checks. It does **not** execute project commands or replace existing configuration. For other stacks, select `--preset generic` and configure checks manually. Review the generated `.autodev/config.json`, including at least one terminating final check.
+
+Commit the submodule and configuration, then run a task directly:
 
 ```sh
 git add .gitmodules tools/agent-orchestrator .autodev
 git commit -m "chore: configure autonomous development"
-node tools/agent-orchestrator/src/cli.mjs chat
+node tools/agent-orchestrator/src/cli.mjs run --goal "Describe the outcome to achieve"
 ```
+
+For interactive CLI setup, run `node tools/agent-orchestrator/src/cli.mjs chat`. It asks for the goal, model IDs, run mode and token ceiling. Leave the goal blank to select an approved backlog item. The CLI works in a terminal; the AI coding chat flow above is the recommended setup path.
 
 Alternatively, from a standalone cloned orchestrator directory run `npm link` to install the local `autodev` command, then work from the target project's root. This is a local package; npm registry publication is not implied.
 
-### Interactive session
-
-```text
-What outcome should be achieved?
-Acceptance criteria (optional)
-Planner model ID
-Developer model ID
-Reviewer model ID
-Run mode
-Maximum reported tokens
-Start autonomous run? [y/N]
-```
-
-The CLI uses model IDs available in the configured provider and saves preferences locally. Adaptive routing uses the model tiers defined in project configuration. The project budget remains authoritative. Press Enter to retain the proposed value. Input a blank goal to select an approved backlog entry. The interactive CLI works in a terminal, not a hosted chat UI.
-
-### Noninteractive use
+### Noninteractive CLI commands
 
 ```sh
 autodev run --goal "Find and fix reproducible settings synchronization regressions"
