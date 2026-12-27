@@ -34,7 +34,7 @@ export async function interactiveRequest(project, config, ask, print = console.l
   const keep = Object.keys(saved.models || {}).length && /^y(es)?$/i.test((await ask('Reuse previously selected models? [y/N] ')).trim());
   for (const role of ROLE_NAMES) {
     const prior = saved.models?.[role] ?? config.codex.models[role] ?? '';
-    preferences.models[role] = keep ? prior : ((await ask(`${role} model ID [${prior || 'Codex default'}] (enter: keep, "-": CLI default): `)).trim() || prior);
+    preferences.models[role] = keep ? prior : ((await ask(`${role} model ID [${prior || 'Provider default'}] (enter: keep, "-": CLI default): `)).trim() || prior);
     if (preferences.models[role] === '-') preferences.models[role] = '';
   }
   const m = (await ask(`Run mode economy/balanced/thorough [${saved.mode || 'balanced'}]: `)).trim() || saved.mode || 'balanced';
@@ -43,7 +43,7 @@ export async function interactiveRequest(project, config, ask, print = console.l
   const capRaw = (await ask(`Maximum reported tokens, 1-${config.limits.maxReportedTokens} (enter: mode default): `)).trim();
   if (capRaw) preferences.tokenCap = Number(capRaw);
   const effective = applyPreferences(config,preferences);
-  print(JSON.stringify({goal,models:effective.codex.models,mode:m,limits:effective.limits,autonomy:(supervise ? 'supervised discovery and bounded replanning; ' : '')+'local candidate branch; never push/merge/deploy'},null,2));
+  print(JSON.stringify({goal,models:effective.codex.models,mode:m,limits:effective.limits,provider:effective.provider?.kind || 'codex',parallel:effective.parallel,autonomy:(supervise ? 'supervised discovery and bounded replanning; ' : '')+'local candidate branch; never push/merge/deploy'},null,2));
   if (!/^y(es)?$/i.test((await ask('Start autonomous run? This may consume provider usage. [y/N] ')).trim())) return null;
   await atomicJson(path,preferences);
   return {goal,preferences};

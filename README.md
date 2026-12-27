@@ -132,6 +132,51 @@ Example for a Vite application that already has Playwright configured (adapt the
 
 Without a `qa` config, existing commands and configs retain their prior behavior. The application and scenario runner are provided by the target project; generic autonomous visual exploration, visual diffing, and production-like data isolation are not inferred automatically.
 
+## Multi-agent runtime (v0.6)
+
+Parallel development is opt-in in the committed project config; leave the section absent for the original sequential mode:
+
+```json
+{
+  "parallel": {
+    "maxWorkers": 2,
+    "tokenReservePerWorker": 30000
+  }
+}
+```
+
+Use the same `autodev run`, `autodev supervise`, or `autodev chat --supervise` commands. The planner supplies a topological task list with `dependsOn` (one-based indices of earlier tasks) and `paths` (exact repository-relative files or directory prefixes). Empty scope means sequential. The scheduler rejects unknown/future/self dependencies, admits only contiguous ready tasks with non-overlapping claims (including case-insensitive prefix overlap), and never dispatches more than 2–4 owner-configured workers. Semantic dependencies still require a correct plan and independent review.
+
+- Each worker gets its own Git worktree/branch at the same integration commit. Owner-configured setup runs in each worktree; developers prepare patches concurrently. No agent commits, merges or declares acceptance.
+- The parent reserves all calls before dispatch, waits for all results and meters their combined usage. Worker patches are rejected before integration if a worker fails, usage is unknown, or actual paths exceed the declared scope/protected-file policies.
+- A prepared patch is hashed and checked against its worker snapshot. Patches are applied in stable task order to the clean integration worktree, checked for conflicts and exact changed-path content. All existing task and final gates, runtime QA and independent reviewer checks run on the integration candidate; only accepted tasks receive orchestrator commits.
+- Repairs remain inside a declared nonempty path scope. Scope changes, conflicts and uncertain integration outcomes stop for owner inspection, not force-apply or silent conflict resolution. Worktrees/worker branches are retained, never silently deleted; use private run reports to inspect them. Supervisor extensions and synthetic final repair tasks remain sequential.
+- Parallel dispatch shares the original deadline, task, attempt and call/token limits. The positive token reserve is **an admission estimate**, not a provider-enforced cap; concurrent calls may overshoot the reported-token threshold together. No further work is dispatched after the threshold is reached, and a wave that exhausts budget cannot be integrated. Keep parallel mode disabled if that temporary overshoot is unacceptable. Calls also reserve capacity for reviews and final review.
+- A failed wave never bypasses acceptance. Unknown usage or uncertain side effects require a new metered run. Known rejected proposals can be inspected with owner guidance; parallel dispatch is disabled for that run. Resuming with new owner guidance abandons all unaccepted prepared proposals and continues serially. Existing version-2 run states remain readable/resumable under the same safety checks.
+
+### Provider adapter contract
+
+Codex CLI remains the default. The core dispatches through a provider interface. For a different coding executor, an owner-installed, trusted wrapper can implement the version-1 JSON CLI contract:
+
+```json
+{
+  "provider": {
+    "kind": "json-cli",
+    "command": ["node", "/absolute/path/to/trusted-adapter.mjs"],
+    "trustedAdapter": true,
+    "capabilities": ["read-only", "workspace-write", "structured-output", "usage-reporting"]
+  }
+}
+```
+
+The wrapper gets `--request /private/path/request.json` (version, role, model, sandbox, workspace, prompt, schema, responsePath, timeoutMs). It must execute only the requested role in the specified workspace, implement the requested read-only or workspace-write sandbox and report usage in its output file:
+
+```json
+{"version":1,"value":{"status":"implemented","summary":"Updated feature","question":""},"usage":{"inputTokens":1200,"outputTokens":400}}
+```
+
+The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. The existing `codex.models` map remains the role-model mapping for backwards compatibility, including for JSON CLI wrappers. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. This contract does not ship native Claude Code, GLM or other provider integrations; adapters need measured compatibility.
+
 ## How it works
 
 ```mermaid
@@ -233,7 +278,7 @@ For continuous progress within a goal, all planned tasks run automatically. New 
 
 Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. The economy mode lowers existing caps; balanced and thorough modes keep the configured limits (you choose the models). A user-entered token cap is never allowed to exceed the project's configured ceiling.
 
-The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.5; provider subscriptions and pricing differ.
+The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.6; provider subscriptions and pricing differ.
 
 Task gates should be fast; final gates should cover the complete project. Keep focused checks near changed behaviors. Do not configure watch-mode commands as gates. Existing scripts execute only after starting a run, and are assumed trusted.
 

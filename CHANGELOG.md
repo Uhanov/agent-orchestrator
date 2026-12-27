@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Opt-in bounded parallel developer waves with topologically ordered dependencies, non-overlapping path claims and isolated worker worktrees.
+- Shared call/token/time accounting, strict scope checks and hashed worker patches; serial integration, conflict fail-closed and independent acceptance on the integration candidate.
+- Provider dispatch interface with default Codex CLI and optional explicitly trusted JSON CLI adapter contract; unknown usage remains a blocker.
+- Parallel status and reports; retained worker branches and worktrees for inspection. No runtime dependencies added.
+
 ## 0.5.0
 
 - Owner-configured runtime quality gates: isolated per-gate local application, bounded HTTP readiness, fresh scenario execution, process-group cleanup and private logs.

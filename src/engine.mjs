@@ -4,10 +4,11 @@ import { join, resolve } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { execute, git, passed } from './process.mjs';
 import { atomicJson, readJson, validateConfig, getContext, selectGoal, runDir, acquireLock } from './project.mjs';
-import { callCodex, rolePrompt, COMMIT_KINDS } from './roles.mjs';
+import { callProvider, rolePrompt, COMMIT_KINDS } from './roles.mjs';
 import { classify, selectGates, criteriaFor, finalCriteria, evidenceError, contextFiles } from './quality.mjs';
 import { runRuntimeGate, assertRuntimeArtifacts } from './qa.mjs';
 import { supervisionConfig, verifyFindings, validateExtension } from './supervisor.mjs';
+import { chooseWave, assertPathScope, makePatch, applyPatch } from './scheduler.mjs';
 import { applyPreferences } from './preferences.mjs';
 
 class Blocked extends Error {}
@@ -47,17 +48,17 @@ function session(project, state) {
     assert(remaining() > 0, 'Run time budget exhausted.');
     assert(state.reportedTokens < state.config.limits.maxReportedTokens, 'Reported token budget reached.');
   }
+  function invoke(role,params,cwd,n) {
+    return callProvider({role,config:state.config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
+      prompt:rolePrompt(role,params),ensureGroupExit:cwd!==state.worktree,timeoutMs:Math.min(remaining(),state.config.limits.commandTimeoutSeconds*1000)});
+  }
   async function agent(role, params) {
     budget();
     assert(state.agentCalls < state.config.limits.maxAgentCalls, 'Agent call limit reached.');
     const n = ++state.agentCalls;
     state.inFlight = role;
     await save();
-    const res = await callCodex({
-      role, config: state.config, cwd: state.worktree,
-      directory: join(directory, 'logs', String(n).padStart(3, '0') + '-' + role),
-      prompt: rolePrompt(role, params), timeoutMs: Math.min(remaining(), state.config.limits.commandTimeoutSeconds * 1000)
-    });
+    const res = await invoke(role,params,state.worktree,n);
     state.inFlight = null;
     state.reportedTokens += res.usage.tokens;
     if (!res.usage.known) state.unknownUsageCalls++;
@@ -73,14 +74,14 @@ function session(project, state) {
     assert(await git(project.root,'rev-parse','HEAD') === state.base && await clean(project.root), 'Original project context changed during run; start a new run.');
     return getContext(project.root, [...state.config.contextFiles, ...files]);
   }
-  async function commands(kind, list, tree) {
+  async function commands(kind, list, tree, workspace = state) {
     const results = [];
     for (const gate of list) {
       budget();
       const {argv,id,scope} = Array.isArray(gate) ? {argv:gate} : gate;
       const key = JSON.stringify([tree,id,argv,scope]);
       if (kind === 'task' && gate.cache && state.gateCache[key]) {
-        await assertSnapshot(state, tree);
+        await assertSnapshot(workspace, tree);
         results.push({...state.gateCache[key], reused:true});
         continue;
       }
@@ -90,12 +91,12 @@ function session(project, state) {
       const timeoutMs = Math.min(remaining(), state.config.limits.commandTimeoutSeconds * 1000);
       const logName = String(seq).padStart(3,'0') + '-check-' + kind;
       const result = gate.runtime
-        ? await runRuntimeGate({gate,config:state.config.qa,cwd:state.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
-        : await execute(argv,{cwd:state.worktree,timeoutMs,log:join(directory,'logs',logName+'.json')});
+        ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
+        : await execute(argv,{cwd:workspace.worktree,timeoutMs,log:join(directory,'logs',logName+'.json')});
       if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
       state.inFlight = null;
       await save();
-      if (tree) await assertSnapshot(state, tree);
+      if (tree) await assertSnapshot(workspace, tree);
       results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
       if (kind === 'task' && gate.cache && passed(result)) state.gateCache[key] = results.at(-1);
       await save();
@@ -122,9 +123,116 @@ function session(project, state) {
     state.gateHistory.push({stage,tree,domains,skipped,checks});
   }
   const failEvidence = results => results.filter(r => !r.passed).map(r => JSON.stringify(r)).join('\n');
+  const activeWave=()=>state.parallel?.activeWave==null?null:state.parallel.waves[state.parallel.activeWave];
+  async function prepareWave(indices) {
+    const wave={id:state.parallel.waves.length+1,base:state.expectedHead,status:'preparing',workers:[],startedAt:now()};
+    state.parallel.waves.push(wave);
+    state.parallel.activeWave=wave.id-1;
+    state.phase='parallel-preparing';
+    state.inFlight='parallel-prepare';
+    await save();
+    try {
+      await assertBranch(state);
+      assert(await clean(state.worktree),'Parallel wave requires a clean integration candidate.');
+      const calls=[];
+      for(const index of indices) {
+        budget();
+        const worktree=state.worktree+'-w'+wave.id+'-t'+(index+1);
+        const branch=state.branch+'-w'+wave.id+'-t'+(index+1);
+        const w={index,worktree,branch,expectedHead:wave.base,status:'preparing'};
+        wave.workers.push(w);
+        await save();
+        await git(project.root,'worktree','add','-b',branch,worktree,wave.base);
+        const workspace={...w,config:state.config};
+        const setup=await commands('worker-setup',state.config.setup,undefined,workspace);
+        assert(setup.every(p=>p.passed),'Worker setup failed: '+failEvidence(setup));
+        await assertBranch(workspace);
+        assert(await clean(worktree),'Worker setup changed tracked or untracked project files.');
+        const task=state.tasks[index],domains=classify(task.domains,task.paths);
+        calls.push({w,task,params:{goal:state.goal,context:await scopedContext(domains),domains,task,feedback:''}});
+        w.status='ready';
+        state.inFlight='parallel-prepare';
+        await save();
+      }
+      budget();
+      assert(state.agentCalls+calls.length<=state.config.limits.maxAgentCalls,'Parallel call budget exhausted.');
+      assert(state.config.limits.maxReportedTokens-state.reportedTokens>=calls.length*state.config.parallel.tokenReservePerWorker,'Parallel token reservation unavailable.');
+      // Reserve all call IDs before dispatch. Only the parent writes run state.
+      for(const call of calls) { call.n=++state.agentCalls; call.w.agentCall=call.n; call.w.status='running'; }
+      wave.status='running';state.phase='parallel-developing';state.inFlight='parallel-developers';
+      await save();
+      const settled=await Promise.allSettled(calls.map(c=>invoke('developer',c.params,c.w.worktree,c.n)));
+      let error=null, uncertain=false;
+      for(const [i,outcome] of settled.entries()) {
+        const w=calls[i].w;
+        if(outcome.status==='rejected') {state.unknownUsageCalls++; uncertain=true; w.status='unknown'; error ||= 'Worker outcome uncertain: '+String(outcome.reason); continue;}
+        const res=outcome.value;
+        state.reportedTokens+=res.usage.tokens;
+        w.reportedTokens=res.usage.tokens;
+        if(!res.usage.known) {state.unknownUsageCalls++; uncertain=true; error ||= 'Worker usage missing; stopping.';}
+        if(res.error) error ||= res.error;
+        if(res.value?.status==='blocked') error ||= res.value.question;
+        w.status=res.error || res.value?.status==='blocked' || !res.usage.known ? 'blocked' : 'implemented';
+      }
+      if(!uncertain) state.inFlight=null;
+      await save();
+      assert(!error,error);
+      budget();
+      // No worker output is trusted or accepted until all proposals have been inspected.
+      for(const {w,task} of calls) {
+        const workspace={...w,config:state.config};
+        await assertAllowed(workspace);
+        w.paths=await changedPaths(w.worktree);
+        assertPathScope(task,w.paths);
+        await git(w.worktree,'add','-A');
+        w.tree=await git(w.worktree,'write-tree');
+        await assertSnapshot(workspace,w.tree);
+        Object.assign(w,await makePatch(w.worktree,join(directory,'logs','wave-'+wave.id+'-task-'+(w.index+1)+'.patch')));
+        w.status='prepared';
+      }
+      await assertBranch(state);
+      if(!await clean(state.worktree)) {
+        state.inFlight='parallel-integrity';
+        throw new Blocked('Parallel worker modified the integration worktree.');
+      }
+      wave.status='prepared';
+      await save();
+    } catch(error) {
+      wave.status='rejected';wave.error=String(error.message||error);
+      state.parallel.disabled=true;state.parallel.activeWave=null;
+      try {
+        await assertBranch(state);
+        if(!await clean(state.worktree)) state.inFlight='parallel-integrity';
+      } catch { state.inFlight='parallel-integrity'; }
+      // Preserve the worktrees and uncertain operation marker for inspection.
+      await save();
+      throw error;
+    }
+  }
+  async function integrateWorker(worker) {
+    const workspace={...worker,config:state.config};
+    await assertSnapshot(workspace,worker.tree);
+    await assertBranch(state);
+    assert(await clean(state.worktree),'Integration requires a clean candidate.');
+    state.inFlight='parallel-integration';
+    await save();
+    await applyPatch(state.worktree,worker);
+    const paths=await changedPaths(state.worktree);
+    assert(paths.length===worker.paths.length && paths.every(p=>worker.paths.includes(p)),'Integrated paths differ from the prepared patch.');
+    await assertAllowed(state);
+    assertPathScope(state.tasks[worker.index],paths);
+    worker.status='applied';
+    state.inFlight=null;
+    await save();
+  }
   async function processTasks() {
     while (state.taskIndex < state.tasks.length) {
       const current = state.tasks[state.taskIndex];
+      if(state.parallel && !activeWave()) {
+        const indices=chooseWave(state);
+        if(indices.length) await prepareWave(indices);
+      }
+      const wave=activeWave(), worker=wave?.workers.find(w=>w.index===state.taskIndex);
       state.phase = 'task:' + current.title;
       await save();
       console.log('Task:', current.title);
@@ -134,10 +242,15 @@ function session(project, state) {
         state.attempt++;
         await save();
         const declared = classify(current.domains, await changedPaths(state.worktree));
-        const implementation = await agent('developer', { goal: state.goal, context: await scopedContext(declared), domains:declared, task: current, feedback: state.feedback });
-        await assertAllowed(state);
-        if (implementation.status === 'blocked') throw new Blocked(implementation.question);
+        if(worker?.status==='prepared' && state.attempt===1) await integrateWorker(worker);
+        else {
+          if(worker?.status==='prepared') {worker.status='superseded';await save();}
+          const implementation = await agent('developer', { goal: state.goal, context: await scopedContext(declared), domains:declared, task: current, feedback: state.feedback });
+          await assertAllowed(state);
+          if (implementation.status === 'blocked') throw new Blocked(implementation.question);
+        }
         const paths = await changedPaths(state.worktree);
+        assertPathScope(current,paths);
         // No-op tasks can be legitimate, but still must pass gates and an independent reviewer.
         await git(state.worktree, 'add', '-A');
         const tree = await git(state.worktree, 'write-tree');
@@ -178,6 +291,12 @@ function session(project, state) {
         }
         resolveIncidents(state.expectedHead,review);
         state.completed.push({ domains, tree, title: current.title, commit: state.expectedHead, evidence: review.evidence, noChanges: !paths.length });
+        if(worker) {
+          worker.status='accepted';worker.acceptedCommit=state.expectedHead;
+          if(wave.workers.every(w=>w.status==='accepted')) {
+            wave.status='integrated';wave.completedAt=now();state.parallel.activeWave=null;
+          }
+        }
         state.taskIndex++;
         state.attempt = 0;
         state.feedback = '';
@@ -299,7 +418,7 @@ function session(project, state) {
       if (!state.tasks.length) {
         state.phase = 'planning';
         await save();
-        const plan = await agent('planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:gateCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
+        const plan = await agent(state.parallel?'parallelPlanner':'planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:gateCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
         await assertBranch(state);
         assert(await clean(state.worktree), 'Read-only planner changed the worktree.');
         if (plan.status === 'blocked') throw new Blocked(plan.question);
@@ -355,6 +474,7 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
       status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
+    if (config.parallel) state.parallel={waves:[],activeWave:null,disabled:false};
     if (supervise) state.supervision = {limits:supervisionConfig(config.supervision),discoveryDone:false,findings:[],decisions:[],replans:0,pending:false};
     const s = session(project, state);
     await s.save();
@@ -368,8 +488,18 @@ export async function resumeRun(project, id, answer) {
     assert(state.version === 2, 'Older run state cannot be resumed safely; start a new run from a validated commit.');
     assert(state.status !== 'ready', 'Run already accepted.');
     assert(!state.unknownUsageCalls, 'Prior agent usage is unknown; inspect and start a new metered run from a validated commit.');
+    assert(!state.parallel || state.parallel.activeWave==null || state.parallel.waves[state.parallel.activeWave]?.status==='prepared','Incomplete parallel wave; inspect retained worktrees and start a new run.');
     assert(!state.inFlight, 'Previous command outcome is uncertain; inspect worktree and logs. Start a new run from a validated commit if needed.');
     assert(typeof answer === 'string' && answer.trim(), 'Resume requires explicit owner guidance using --answer.');
+    if(state.parallel?.activeWave!=null) {
+      // New owner guidance may invalidate already-prepared proposals. Preserve
+      // their worktrees but do not integrate a stale patch after an interruption.
+      const wave=state.parallel.waves[state.parallel.activeWave];
+      wave.status='abandoned';
+      wave.error='Owner resumed run; unaccepted worker proposals superseded by sequential work.';
+      state.parallel.activeWave=null;
+      state.parallel.disabled=true;
+    }
     const s = session(project, state);
     state.feedback = [state.feedback, state.question, 'Owner guidance: ' + answer].filter(Boolean).join('\n');
     // Never reset cumulative call/token/time/attempt limits silently.

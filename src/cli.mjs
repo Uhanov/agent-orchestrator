@@ -27,7 +27,7 @@ run or supervise without --goal selects the highest-priority new approved backlo
 Changes stay on a candidate branch, never auto-merged or pushed.
 `;
 function show(s) {
-  console.log(JSON.stringify({ id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
+  console.log(JSON.stringify({ id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, provider:s.config.provider?.kind || 'codex', parallel:s.parallel ? {activeWave:s.parallel.activeWave,waves:s.parallel.waves.length,disabled:s.parallel.disabled} : undefined, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
 }
 try {
   const { values, positionals } = parseArgs({ options: {

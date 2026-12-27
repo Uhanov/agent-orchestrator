@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, relative } from 'node:path';
 import { git, execute, passed } from './process.mjs';
 import { randomUUID } from 'node:crypto';
+import { validateProvider } from './providers.mjs';
+import { validateParallel } from './scheduler.mjs';
 import { supervisionConfig } from './supervisor.mjs';
 import { validateQA } from './qa.mjs';
 import { validateQuality } from './quality.mjs';
@@ -43,6 +45,8 @@ export function validateConfig(c) {
   if (runtimeGates.length && !c.qa) throw new Error('Runtime gates require qa configuration');
   if (c.qa?.baseline && !runtimeGates.length) throw new Error('QA baseline requires runtime gates');
   supervisionConfig(c.supervision);
+  validateParallel(c.parallel);
+  validateProvider(c.provider,argv);
   return c;
 }
 export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }

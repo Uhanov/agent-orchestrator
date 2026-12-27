@@ -49,6 +49,19 @@ export function renderReport(s) {
     for (const d of s.supervision.decisions) lines.push('- '+oneLine(d.action+' @ '+d.commit.slice(0,8)+': '+d.reason+'; added: '+d.added.join(', ')));
     lines.push('- Supervision calls: '+s.supervision.replans+'/'+s.supervision.limits.maxReplans);
   }
+  if(s.parallel) {
+    lines.push('', '## Parallel execution waves');
+    if(!s.parallel.waves.length) lines.push('- No independent wave admitted; tasks executed sequentially.');
+    for(const wave of s.parallel.waves) {
+      lines.push('- Wave '+wave.id+' ['+wave.status+'] base '+wave.base.slice(0,12)+(wave.error?': '+oneLine(wave.error):''));
+      for(const w of wave.workers) {
+        lines.push('  - Task '+(w.index+1)+' ['+w.status+'] '+oneLine(w.branch)+'; tokens: '+(w.reportedTokens??'unknown'));
+        if(w.sha256) lines.push('    - Patch SHA-256: '+w.sha256+'; paths: '+oneLine(w.paths.join(', ')));
+        if(w.acceptedCommit) lines.push('    - Accepted integration commit: '+w.acceptedCommit);
+      }
+    }
+    if(s.parallel.disabled) lines.push('- Parallel dispatch disabled after rejected or abandoned wave; retained worker worktrees require inspection.');
+  }
   if (s.question) lines.push('', '## Owner action',oneLine(s.question));
   lines.push('', 'Local report. Verify findings and redact private project details before sharing.');
   return lines.join('\n')+'\n';

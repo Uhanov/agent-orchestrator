@@ -22,6 +22,7 @@ async function setup(scenario, mutate = c => c) {
   const c = mutate({ ...DEFAULT_CONFIG, codex: { command:[process.execPath,fixture], models:{} }, checks:{ task:[check], final:[check] }, limits:{ ...DEFAULT_CONFIG.limits, maxMinutes:2, commandTimeoutSeconds:15 } });
   await writeFile(join(p, '.autodev/config.json'), JSON.stringify(c));
   await writeFile(join(p, 'feature.txt'), 'old');
+  if(scenario.startsWith('parallel-')) await writeFile(join(p,'second.txt'),'old');
   await writeFile(join(p,'scenario.json'), JSON.stringify({ scenario }));
   await git(p,'add','-A'); await git(p,'commit','-m','fixture');
   return openProject(p);
@@ -33,6 +34,7 @@ test('config rejects no final checks; protected paths include nested env files',
 });
 test('response validation and reported token accounting', () => {
   assert.throws(() => validateResponse('reviewer',{verdict:'pass', findings:['bad'], evidence:[]}));
+  assert.equal(usageFor([JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:2}}),JSON.stringify({type:'turn.completed'})].join('\n')).known,false);
   assert.deepEqual(usageFor('noise\n{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":5,"cached_input_tokens":10}}'),{tokens:25,known:true});
 });
 test('runner enforces timeouts', async () => {
@@ -273,4 +275,84 @@ test('runtime QA baseline fails on original tree, candidate gates rerun and fina
   assert.equal(blocked.status,'blocked');
   assert.match(blocked.question,/Required verification scope unavailable on final tree/);
   assert.equal(blocked.finalEvidence,undefined);
+});
+const parallelConfig=c=>({...c,parallel:{maxWorkers:2,tokenReservePerWorker:1000}});
+test('parallel wave prepares disjoint worktrees concurrently and accepts only integrated snapshots',async()=>{
+  const p=await setup('parallel-happy',parallelConfig);
+  const s=await startRun(p,'Fix both features');
+  assert.equal(s.status,'ready',s.question);
+  assert.equal(s.agentCalls,6);
+  assert.equal(s.parallel.waves.length,1);
+  const wave=s.parallel.waves[0];
+  assert.equal(wave.status,'integrated');
+  assert.deepEqual(wave.workers.map(w=>w.status),['accepted','accepted']);
+  assert.ok(wave.workers.every(w=>w.expectedHead===s.base));
+  assert.notEqual(wave.workers[0].worktree,wave.workers[1].worktree);
+  assert.equal(await readFile(join(s.worktree,'feature.txt'),'utf8'),'ok');
+  assert.equal(await readFile(join(s.worktree,'second.txt'),'utf8'),'ok');
+  assert.equal(await readFile(join(p.root,'feature.txt'),'utf8'),'old');
+  assert.equal(await readFile(join(p.root,'second.txt'),'utf8'),'old');
+  const logs=await Promise.all(wave.workers.map(async w=>readJson(join(p.dir,'runs',s.id,'logs',String(w.agentCall).padStart(3,'0')+'-developer','events.json'))));
+  const times=logs.map(l=>l.stdout.split('\n').filter(Boolean).map(JSON.parse).find(e=>e.type==='fixture.activity'));
+  assert.ok(Math.max(...times.map(t=>t.start))<Math.min(...times.map(t=>t.end)), 'developer calls must overlap');
+  assert.equal(s.gateHistory.filter(h=>h.stage==='task').length,2);
+});
+test('parallel scheduling serializes dependencies and overlapping claimed paths',async()=>{
+  for(const scenario of ['parallel-dependent','parallel-overlap']) {
+    const p=await setup(scenario,parallelConfig);
+    const s=await startRun(p,'Fix features');
+    assert.equal(s.status,'ready',s.question);
+    assert.equal(s.parallel.waves.length,0);
+    assert.equal(s.completed.length,2);
+  }
+});
+test('parallel wave rejects out-of-scope writes, blocked worker and unknown usage before integration',async()=>{
+  for(const [scenario,regex] of [['parallel-outside',/outside declared/],['parallel-blocked',/Need owner decision/],['parallel-unknown',/usage missing/]]) {
+    const p=await setup(scenario,parallelConfig);
+    const s=await startRun(p,'Fix features');
+    assert.equal(s.status,'blocked');assert.match(s.question,regex);
+    assert.equal(s.completed.length,0);
+    assert.equal(s.expectedHead,s.base);
+    assert.equal(s.parallel.waves[0].status,'rejected');
+    assert.equal(await readFile(join(s.worktree,'feature.txt'),'utf8'),'old');
+    if(scenario==='parallel-unknown') assert.equal(s.unknownUsageCalls,1);
+  }
+});
+test('parallel graph rejects future/self dependency and token admission falls back to serial',async()=>{
+  const p=await setup('parallel-invalid',parallelConfig);
+  const invalid=await startRun(p,'Fix features');
+  assert.equal(invalid.status,'blocked');assert.match(invalid.question,/Invalid task dependency/);assert.equal(invalid.agentCalls,1);
+  const q=await setup('parallel-happy',c=>({...parallelConfig(c),parallel:{maxWorkers:2,tokenReservePerWorker:200000}}));
+  const s=await startRun(q,'Fix features');
+  assert.equal(s.status,'ready',s.question);assert.equal(s.parallel.waves.length,0);
+});
+test('custom trusted JSON CLI provider uses same acceptance and usage accounting',async()=>{
+  const adapter=fileURLToPath(new URL('./fixtures/fake-json-cli.mjs',import.meta.url));
+  const provider={kind:'json-cli',command:[process.execPath,adapter],trustedAdapter:true,capabilities:['read-only','workspace-write','structured-output','usage-reporting']};
+  const p=await setup('adapter-happy',c=>({...c,provider}));
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'ready',s.question);assert.equal(s.agentCalls,4);assert.equal(s.reportedTokens,60);
+  const q=await setup('adapter-unknown',c=>({...c,provider}));
+  const blocked=await startRun(q,'Fix feature');
+  assert.equal(blocked.status,'blocked');assert.equal(blocked.unknownUsageCalls,1);
+  assert.equal(blocked.completed.length,0);
+  assert.throws(()=>validateConfig({...DEFAULT_CONFIG,checks:{task:[],final:[check]},provider:{...provider,trustedAdapter:false}}),/trusted adapter/);
+});
+test('reported-token overshoot across parallel calls blocks integration and meters every worker',async()=>{
+  const p=await setup('parallel-happy',c=>({...parallelConfig(c),limits:{...c.limits,maxReportedTokens:40},parallel:{maxWorkers:2,tokenReservePerWorker:5}}));
+  const s=await startRun(p,'Fix features');
+  assert.equal(s.status,'blocked');assert.match(s.question,/token budget/);
+  assert.equal(s.reportedTokens,45);assert.equal(s.agentCalls,3);
+  assert.equal(s.expectedHead,s.base);assert.equal(s.completed.length,0);
+});
+
+test('owner resume discards unaccepted prepared proposals instead of integrating stale work',async()=>{
+  const p=await setup('parallel-review-blocked',parallelConfig);
+  const s=await startRun(p,'Fix features');
+  assert.equal(s.status,'blocked');assert.equal(s.parallel.waves[0].status,'prepared');
+  const resumed=await resumeRun(p,s.id,'approved review');
+  assert.equal(resumed.status,'ready',resumed.question);
+  assert.equal(resumed.parallel.waves[0].status,'abandoned');
+  assert.equal(resumed.parallel.disabled,true);
+  assert.equal(resumed.completed.length,2);
 });

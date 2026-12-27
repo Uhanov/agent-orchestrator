@@ -21,18 +21,37 @@ if (props.findings && !props.verdict) {
   const extension={title:scenario === 'supervisor-duplicate'?'Fix feature':'Verify follow-up',description:'Complete the original goal',kind:'test',domains:[],goalCriteria:[],acceptance:[{description:'feature remains ok',scope:'inspection'}]};
   const extend=['supervised-extend','supervisor-duplicate','supervisor-limit'].includes(scenario) && checkpoint.plannedTasks.length===1;
   result=scenario === 'supervisor-blocked' ? {action:'blocked',reason:'Product decision needed',tasks:[],question:'Approve expected value?'} : {action:extend?'extend':'finish',reason:extend?'Additional validation necessary':'Ready for final checks',tasks:extend?[extension]:[],question:''};
+} else if (props.tasks?.items?.properties?.dependsOn) {
+  const task=(title,file,dependsOn=[])=>({title,description:'Set '+file+' to ok',kind:'fix',domains:[],goalCriteria:[],acceptance:[{description:file+' equals ok',scope:'inspection'}],paths:[file],dependsOn});
+  result={status:'ready',question:'',tasks:[task('First','feature.txt'),task('Second',scenario==='parallel-overlap'?'feature.txt':'second.txt',scenario==='parallel-dependent'?[1]:scenario==='parallel-invalid'?[2]:[])]};
 } else if (props.tasks) {
   result = scenario === 'decision' && !prompt.includes('approved detail') ? { status:'blocked', tasks:[], question:'Need detail?' } : { status:'ready', tasks:[{ title:'Fix feature', description:'Write the correct value', kind:'fix', domains:scenario === 'scoped-context' ? ['ui'] : [], goalCriteria:scenario === 'omit-goal' ? [] : JSON.parse(prompt.split('Goal: ')[1].split('\nProject context:')[0]).acceptance.map((_,i)=>i+1), acceptance:[{description:'feature equals ok',scope:scenario === 'qa-feature' ? 'integration' : scenario === 'typed' || scenario === 'fake-evidence' ? 'unit' : 'inspection'}] }], question:'' };
 } else if (props.summary) {
   if (scenario === 'protected') await writeFile('.autodev/config.json', '{}');
+  if(scenario.startsWith('parallel-')) {
+    const task=JSON.parse(prompt.split('Current task: ')[1].split('\nPrior feedback')[0]);
+    const file=task.paths[0];
+    const start=Date.now();
+    if (scenario==='parallel-outside' && task.title==='Second') await writeFile('outside.txt','bad');
+    if (scenario==='parallel-blocked' && task.title==='Second') result={status:'blocked',summary:'Needs decision',question:'Need owner decision'};
+    else {
+      await new Promise(resolve=>setTimeout(resolve,500));
+      await writeFile(file,'ok');
+      result={status:'implemented',summary:'Updated '+file,question:''};
+      console.log(JSON.stringify({type:'fixture.activity',start,end:Date.now()}));
+    }
+  } else {
   const existing = await readFile('feature.txt','utf8');
   const value = (scenario === 'repair' && existing === 'old') || scenario === 'always-fail' ? 'wrong' : 'ok';
   await writeFile('feature.txt', value);
   result = { status:'implemented', summary:'Updated feature', question:'' };
+  }
 } else {
-  result = scenario === 'review-reject' && !prompt.includes('FINAL goal-level') && (await readFile('feature.txt','utf8')) === 'ok'
+  result = scenario==='parallel-review-blocked' && !prompt.includes('FINAL goal-level') && prompt.includes('"title":"First"') && !prompt.includes('approved review')
+    ? {verdict:'blocked',findings:['Need owner approval'],evidence:[],lesson:''}
+    : scenario === 'review-reject' && !prompt.includes('FINAL goal-level') && (await readFile('feature.txt','utf8')) === 'ok'
     ? { verdict:'fail', findings:['Independent rejection'], evidence:[],lesson:'' }
     : { verdict:'pass', findings:[], lesson:'Check the incorrect feature value with a focused regression assertion.', evidence:JSON.parse(prompt.split('Exact criterion IDs and scopes: ')[1].split('\nGate results: ')[0]).map(c => ({id:c.id,scope:c.scope,status:'verified',details:'Read feature and tests',checkIds:c.scope === 'integration' ? ['qa-feature'] : c.scope === 'unit' ? [scenario === 'fake-evidence' ? 'invented' : 'unit-feature'] : []})) };
 }
 await writeFile(path, JSON.stringify(result));
-if (scenario !== 'no-usage') console.log(JSON.stringify({ type:'turn.completed', usage:{ input_tokens: 10, output_tokens: 5 } }));
+if (scenario !== 'no-usage' && !(scenario==='parallel-unknown' && props.summary && prompt.includes('"title":"Second"'))) console.log(JSON.stringify({ type:'turn.completed', usage:{ input_tokens: 10, output_tokens: 5 } }));

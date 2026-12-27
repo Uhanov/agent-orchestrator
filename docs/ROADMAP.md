@@ -46,12 +46,18 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Owner-reviewed learning approval, cross-run metrics and eval suites; real project pilot.
 - Goal-level checkpoints, safe pause/cancel and budget-aware recovery.
 
-## v0.6 — multi-agent queue and runtime
+## v0.6 — multi-agent queue and runtime (implemented)
 
-- Approved multi-goal integration candidate, task dependency graph and exclusive path scopes.
-- Parallel workers only for independent tasks with isolated worktrees, merge conflict handling and revalidation.
-- Provider adapters and adaptive model selection based on measured task quality, difficulty and user budget.
-- Escalation policies, finite retries, progress detection and clear stop conditions.
+- Opt-in parallel developer waves with stable topological task order, exclusive path claims, isolated worker worktrees and shared limits.
+- Hashed patches, conflict rejection, serial integration and full independent revalidation; no automatic branch deletion or merge to main.
+- Provider dispatch interface: default Codex and trusted JSON CLI wrapper contract; missing usage fails closed.
+- Status, private wave history and mock adapter/worker tests.
+
+## v0.6.x — runtime extensions
+
+- Approved multi-goal integration candidates, richer dynamic dependency scheduling and finer resource locks.
+- Native provider integrations with measured sandbox/usage compatibility, hard cost reservation where supported and adaptive model selection.
+- Parallel validation of independent tests, conflict-resolution proposals and durable recovery of uncertain work.
 
 ## v0.7 — interactive workspace
 
