@@ -6,11 +6,22 @@ const prompt = args.at(-1);
 const scenario = JSON.parse(await readFile('scenario.json','utf8')).scenario;
 const props = schema.properties;
 let result;
+if ((props.tasks || props.action) && prompt.includes('"disposition":"out-of-scope"')) throw new Error('Out-of-scope candidate leaked into planning');
 if (scenario === 'scoped-context') {
   const count = prompt.split('UI_CONTEXT_MARKER').length-1;
   if (count !== (props.tasks ? 0 : 1) || prompt.includes('SECURITY_CONTEXT_MARKER')) throw new Error('Wrong scoped context');
 }
-if (props.tasks) {
+if (props.findings && !props.verdict) {
+  if (scenario === 'discovery-write') await writeFile('feature.txt','tampered');
+  const f={title:'Incorrect feature value',path:scenario === 'discovery-protected' ? '.autodev/config.json' : 'feature.txt',excerpt:scenario === 'discovery-fake' ? 'missing excerpt' : 'old',rationale:'Feature should equal ok.',category:'bug',disposition:'in-scope'};
+  result={findings:[f,f,{...f,category:'docs',disposition:'out-of-scope'}]};
+} else if (props.action) {
+  const checkpoint=JSON.parse(prompt.split('Checkpoint: ')[1].split('\nDiscovery candidates')[0]);
+  if (scenario === 'supervisor-write') await writeFile('feature.txt','tampered');
+  const extension={title:scenario === 'supervisor-duplicate'?'Fix feature':'Verify follow-up',description:'Complete the original goal',kind:'test',domains:[],goalCriteria:[],acceptance:[{description:'feature remains ok',scope:'inspection'}]};
+  const extend=['supervised-extend','supervisor-duplicate','supervisor-limit'].includes(scenario) && checkpoint.plannedTasks.length===1;
+  result=scenario === 'supervisor-blocked' ? {action:'blocked',reason:'Product decision needed',tasks:[],question:'Approve expected value?'} : {action:extend?'extend':'finish',reason:extend?'Additional validation necessary':'Ready for final checks',tasks:extend?[extension]:[],question:''};
+} else if (props.tasks) {
   result = scenario === 'decision' && !prompt.includes('approved detail') ? { status:'blocked', tasks:[], question:'Need detail?' } : { status:'ready', tasks:[{ title:'Fix feature', description:'Write the correct value', kind:'fix', domains:scenario === 'scoped-context' ? ['ui'] : [], goalCriteria:scenario === 'omit-goal' ? [] : JSON.parse(prompt.split('Goal: ')[1].split('\nProject context:')[0]).acceptance.map((_,i)=>i+1), acceptance:[{description:'feature equals ok',scope:scenario === 'typed' || scenario === 'fake-evidence' ? 'unit' : 'inspection'}] }], question:'' };
 } else if (props.summary) {
   if (scenario === 'protected') await writeFile('.autodev/config.json', '{}');

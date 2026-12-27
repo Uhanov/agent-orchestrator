@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Opt-in supervised development: read-only discovery with committed source provenance and deduplication; bounded append-only checkpoint replanning.
+- Existing task, gate, reviewer, branch and shared budget protections retained. Unknown-usage resume fails closed.
+- Approved backlog dependencies with cycle rejection and exact accepted commit ancestry; queue inspection command.
+- Supervised interactive mode, planner-model default for new read-only roles, private discovery and decision reports.
+- Mock-agent coverage of fabricated evidence, protected paths, dirty read-only agents, duplicated tasks, unresolved decisions and dependency blockers.
+
 ## 0.3.0
 
 - Programmatic criterion and gate-receipt validation with explicit scope, owner requirement coverage and exact-tree evidence.

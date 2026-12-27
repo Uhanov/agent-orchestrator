@@ -25,7 +25,7 @@ export function applyPreferences(config, preferences = {}) {
   return validateConfig(c);
 }
 
-export async function interactiveRequest(project, config, ask, print = console.log) {
+export async function interactiveRequest(project, config, ask, print = console.log, {supervise = false} = {}) {
   const path = join(project.dir,'preferences.json');
   const saved = existsSync(path) ? await readJson(path) : {};
   const title = (await ask('What outcome should be achieved? (blank = next approved backlog goal) ')).trim();
@@ -43,7 +43,7 @@ export async function interactiveRequest(project, config, ask, print = console.l
   const capRaw = (await ask(`Maximum reported tokens, 1-${config.limits.maxReportedTokens} (enter: mode default): `)).trim();
   if (capRaw) preferences.tokenCap = Number(capRaw);
   const effective = applyPreferences(config,preferences);
-  print(JSON.stringify({goal,models:effective.codex.models,mode:m,limits:effective.limits,autonomy:'local candidate branch; never push/merge/deploy'},null,2));
+  print(JSON.stringify({goal,models:effective.codex.models,mode:m,limits:effective.limits,autonomy:(supervise ? 'supervised discovery and bounded replanning; ' : '')+'local candidate branch; never push/merge/deploy'},null,2));
   if (!/^y(es)?$/i.test((await ask('Start autonomous run? This may consume provider usage. [y/N] ')).trim())) return null;
   await atomicJson(path,preferences);
   return {goal,preferences};

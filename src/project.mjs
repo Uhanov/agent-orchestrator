@@ -1,8 +1,9 @@
 import { mkdir, readFile, writeFile, rename, readdir, open, unlink, chmod, realpath } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, relative } from 'node:path';
-import { git } from './process.mjs';
+import { git, execute, passed } from './process.mjs';
 import { randomUUID } from 'node:crypto';
+import { supervisionConfig } from './supervisor.mjs';
 import { validateQuality } from './quality.mjs';
 import { detectProject } from './detect.mjs';
 
@@ -36,6 +37,7 @@ export function validateConfig(c) {
   const paths = a => Array.isArray(a) && a.every(p => typeof p === 'string' && p.length && !isAbsolute(p) && !p.split(/[\\/]/).includes('..'));
   if (!paths(c.contextFiles) || !paths(c.protectedPaths)) throw new Error('Paths must be relative to repository root');
   validateQuality(c.quality, argv, paths);
+  supervisionConfig(c.supervision);
   return c;
 }
 export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }
@@ -125,16 +127,46 @@ export async function selectGoal(project, explicit) {
     }
     return { id:null, title:explicit.title.trim(), acceptance:explicit.acceptance };
   }
+  const rows = await backlogQueue(project);
+  const goal = rows.find(g=>g.status === 'eligible');
+  if (!goal) throw new Error('No new approved backlog goal; use --goal or resume an existing run. Inspect queue for dependency blockers.');
+  return {id:goal.id,title:goal.title,acceptance:goal.acceptance};
+}
+export async function backlogQueue(project) {
   const backlog = await readJson(join(project.root, '.autodev', 'backlog.json'));
   if (backlog.version !== 1 || !Array.isArray(backlog.goals)) throw new Error('Invalid backlog');
-  const ids = new Set();
+  const ids = new Map();
   for (const goal of backlog.goals) {
-    if (typeof goal.id !== 'string' || !goal.id || ids.has(goal.id) || typeof goal.title !== 'string' || !goal.title || typeof goal.approved !== 'boolean' || !Number.isFinite(goal.priority) || !Array.isArray(goal.acceptance) || !goal.acceptance.every(x => typeof x === 'string' && x.trim())) throw new Error('Invalid/duplicate backlog goal');
-    ids.add(goal.id);
+    if (typeof goal.id !== 'string' || !goal.id || ids.has(goal.id) || typeof goal.title !== 'string' || !goal.title || typeof goal.approved !== 'boolean' || !Number.isFinite(goal.priority) || !Array.isArray(goal.acceptance) || !goal.acceptance.every(x => typeof x === 'string' && x.trim()) || (goal.dependsOn !== undefined && (!Array.isArray(goal.dependsOn) || goal.dependsOn.some(x=>typeof x !== 'string' || !x) || new Set(goal.dependsOn).size !== goal.dependsOn.length))) throw new Error('Invalid/duplicate backlog goal');
+    ids.set(goal.id,goal);
   }
+  const visiting = new Set(), visited = new Set();
+  function visit(id) {
+    if (visiting.has(id)) throw new Error('Cyclic backlog dependency: '+id);
+    if (visited.has(id)) return;
+    if (!ids.has(id)) throw new Error('Unknown backlog dependency: '+id);
+    visiting.add(id);
+    for (const dependency of ids.get(id).dependsOn || []) visit(dependency);
+    visiting.delete(id);
+    visited.add(id);
+  }
+  for (const id of ids.keys()) visit(id);
   const runs = await listRuns(project);
   const processed = new Set(runs.filter(r => r.goal.id !== null).map(r => r.goal.id));
-  const goal = backlog.goals.filter(g => g.approved && !processed.has(g.id)).sort((a,b) => b.priority - a.priority)[0];
-  if (!goal) throw new Error('No new approved backlog goal; use --goal or resume an existing run');
-  return { id: goal.id, title: goal.title, acceptance: goal.acceptance };
+  const dependencies = new Set(backlog.goals.flatMap(g=>g.dependsOn || []));
+  const integrated = new Set();
+  // A ready candidate is not an integrated dependency. Require its exact commit
+  // to be present in the current target branch (no automatic merge/cherry-pick).
+  for (const r of runs) {
+    const g=ids.get(r.goal.id);
+    if (!g || !dependencies.has(g.id) || integrated.has(g.id) || r.status !== 'ready' || r.goal.title !== g.title || JSON.stringify(r.goal.acceptance)!==JSON.stringify(g.acceptance) || !/^[0-9a-f]{40,64}$/.test(r.expectedHead)) continue;
+    const result = await execute(['git','merge-base','--is-ancestor',r.expectedHead,'HEAD'],{cwd:project.root});
+    if (passed(result)) integrated.add(g.id);
+    else if (result.code !== 1 || result.timedOut || result.interrupted || result.overflow) throw new Error('Cannot verify backlog dependency commit: '+g.id);
+  }
+  return backlog.goals.map(g=>{
+    const blockers = (g.dependsOn || []).filter(id=>!integrated.has(id));
+    const latest = runs.find(r=>r.goal.id===g.id);
+    return {...g,blockers,latestRun:latest?{id:latest.id,status:latest.status,branch:latest.branch}:null,status:!g.approved?'unapproved':processed.has(g.id)?'started':blockers.length?'waiting':'eligible'};
+  }).sort((a,b)=>b.priority-a.priority || a.id.localeCompare(b.id));
 }

@@ -6,6 +6,7 @@ import { execute, git, passed } from './process.mjs';
 import { atomicJson, readJson, validateConfig, getContext, selectGoal, runDir, acquireLock } from './project.mjs';
 import { callCodex, rolePrompt, COMMIT_KINDS } from './roles.mjs';
 import { classify, selectGates, criteriaFor, finalCriteria, evidenceError, contextFiles } from './quality.mjs';
+import { supervisionConfig, verifyFindings, validateExtension } from './supervisor.mjs';
 import { applyPreferences } from './preferences.mjs';
 
 class Blocked extends Error {}
@@ -199,7 +200,7 @@ function session(project, state) {
     assert(criteria.every(c => c.scope === 'inspection' || receipts.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable on final tree; configure an applicable final gate.');
     const review = await agent('reviewer', {
       goal: state.goal, context: await scopedContext(domains), domains, criteria, feedback:state.incidents.filter(i => !i.resolvedBy).map(i => i.message), final: true,
-      task: { baseCommit: state.base, candidateCommit: state.expectedHead, plannedTasks: state.tasks, completed: state.completed }, checks:receipts
+      task: { baseCommit: state.base, candidateCommit: state.expectedHead, plannedTasks: state.tasks, completed: state.completed, discoveryCandidates:state.supervision?.findings.filter(f=>f.disposition==='in-scope') }, checks:receipts
     });
     await assertSnapshot(state, tree);
     if (review.verdict === 'blocked') throw new Blocked(review.findings.join('\n'));
@@ -208,6 +209,51 @@ function session(project, state) {
     resolveIncidents(state.expectedHead,review,true);
     state.finalEvidence = review.evidence;
     return null;
+  }
+  const gateCatalog = () => ({legacy:state.config.checks,adaptive:state.config.quality?.gates || [],contextByDomain:state.config.quality?.contextByDomain || {}});
+  async function discover() {
+    const sup = state.supervision;
+    if (!sup || sup.discoveryDone) return;
+    state.phase = 'discovery';
+    await save();
+    await assertBranch(state);
+    assert(await clean(state.worktree), 'Discovery requires a clean candidate.');
+    const response = await agent('discovery',{goal:state.goal,context:state.context,domains:['core'],maxFindings:sup.limits.maxFindings});
+    await assertBranch(state);
+    assert(await clean(state.worktree), 'Read-only discovery changed the worktree.');
+    sup.findings = await verifyFindings(state,response.findings,protectedChanges,budget);
+    sup.discoveryDone = true;
+    await save();
+  }
+  async function checkpoint() {
+    const sup = state.supervision;
+    if (!sup) return false;
+    const previous = sup.decisions.at(-1);
+    if (!sup.pending && previous?.action === 'finish' && previous.taskCount === state.tasks.length) return false;
+    if (sup.replans >= sup.limits.maxReplans) {
+      assert(!sup.pending, 'Supervisor decision budget exhausted with unresolved work; owner review required.');
+      return false; // Independent final gates still run.
+    }
+    state.phase = 'supervising';
+    sup.pending = true;
+    sup.replans++;
+    await save();
+    await assertBranch(state);
+    assert(await clean(state.worktree), 'Supervisor requires a clean candidate.');
+    const decision = await agent('supervisor',{goal:state.goal,context:state.context,domains:classify(state.tasks.flatMap(t=>t.domains)),task:{candidateCommit:state.expectedHead,plannedTasks:state.tasks,completed:state.completed,incidents:state.incidents.filter(i=>!i.resolvedBy)},findings:sup.findings.filter(f=>f.disposition!=='out-of-scope'),gateCatalog:gateCatalog(),maxTasks:state.config.limits.maxTasks-state.tasks.length,feedback:state.feedback});
+    await assertBranch(state);
+    assert(await clean(state.worktree), 'Read-only supervisor changed the worktree.');
+    sup.decisions.push({action:decision.action,reason:decision.reason,taskCount:state.tasks.length,commit:state.expectedHead,added:decision.tasks.map(t=>t.title)});
+    await save();
+    if (decision.action === 'blocked') throw new Blocked(decision.question);
+    if (decision.action === 'extend') {
+      validateExtension(state,decision.tasks);
+      state.tasks.push(...decision.tasks); // append-only: existing criterion IDs never change
+    }
+    sup.pending = false;
+    state.feedback = '';
+    await save();
+    return decision.action === 'extend';
   }
   async function run() {
     try {
@@ -224,10 +270,11 @@ function session(project, state) {
         state.setupDone = true;
         await save();
       }
+      await discover();
       if (!state.tasks.length) {
         state.phase = 'planning';
         await save();
-        const plan = await agent('planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:{legacy:state.config.checks,adaptive:state.config.quality?.gates || [],contextByDomain:state.config.quality?.contextByDomain || {}}, maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
+        const plan = await agent('planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:gateCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
         await assertBranch(state);
         assert(await clean(state.worktree), 'Read-only planner changed the worktree.');
         if (plan.status === 'blocked') throw new Blocked(plan.question);
@@ -240,6 +287,7 @@ function session(project, state) {
       }
       while (true) {
         await processTasks();
+        if (await checkpoint()) continue;
         const failure = await finalGate();
         if (!failure) break;
         assert(state.tasks.length < state.config.limits.maxTasks, failure + '\nTask budget exhausted.');
@@ -261,7 +309,7 @@ function session(project, state) {
   return { run, save };
 }
 
-export async function startRun(project, explicitGoal, preferences = {}) {
+export async function startRun(project, explicitGoal, preferences = {}, {supervise = false} = {}) {
   const release = await acquireLock(project);
   try {
     assert(await clean(project.root), 'Project must have a clean committed working tree. Commit config and changes first.');
@@ -282,6 +330,7 @@ export async function startRun(project, explicitGoal, preferences = {}) {
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
       status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
+    if (supervise) state.supervision = {limits:supervisionConfig(config.supervision),discoveryDone:false,findings:[],decisions:[],replans:0,pending:false};
     const s = session(project, state);
     await s.save();
     return await s.run();
@@ -293,6 +342,7 @@ export async function resumeRun(project, id, answer) {
     const state = await readJson(join(runDir(project, id), 'state.json'));
     assert(state.version === 2, 'Older run state cannot be resumed safely; start a new run from a validated commit.');
     assert(state.status !== 'ready', 'Run already accepted.');
+    assert(!state.unknownUsageCalls, 'Prior agent usage is unknown; inspect and start a new metered run from a validated commit.');
     assert(!state.inFlight, 'Previous command outcome is uncertain; inspect worktree and logs. Start a new run from a validated commit if needed.');
     assert(typeof answer === 'string' && answer.trim(), 'Resume requires explicit owner guidance using --answer.');
     const s = session(project, state);

@@ -183,3 +183,75 @@ test('unavailable required verification scope blocks before reviewer',async()=>{
   assert.match(s.question,/Required verification scope unavailable/);
   assert.equal(s.agentCalls,2);
 });
+test('supervised goal discovers candidates, appends tasks and still runs independent final gate',async()=>{
+  const p=await setup('supervised-extend');
+  const s=await startRun(p,'Fix feature',{}, {supervise:true});
+  assert.equal(s.status,'ready',s.question);
+  assert.equal(s.completed.length,2);
+  assert.deepEqual(s.supervision.findings.map(f=>f.disposition),['in-scope','out-of-scope']);
+  assert.deepEqual(s.supervision.decisions.map(d=>d.action),['extend','finish']);
+  assert.equal(s.agentCalls,9);
+  assert.deepEqual(s.finalEvidence.map(e=>e.id),['task-1-1','task-2-1']);
+  assert.equal(await git(p.root,'rev-parse','HEAD'),s.base);
+});
+test('discovery rejects fabricated or protected evidence and modifications',async()=>{
+  for (const [scenario,regex] of [['discovery-fake',/Unsubstantiated/],['discovery-protected',/protected discovery/],['discovery-write',/discovery changed/]]) {
+    const p=await setup(scenario);
+    const s=await startRun(p,'Fix feature',{}, {supervise:true});
+    assert.equal(s.status,'blocked'); assert.match(s.question,regex);
+    assert.equal(s.agentCalls,1); assert.equal(s.completed.length,0);
+  }
+});
+test('supervisor cannot duplicate tasks, exceed cap, or alter candidate',async()=>{
+  for (const [scenario,regex] of [['supervisor-duplicate',/duplicate work/],['supervisor-limit',/task budget/],['supervisor-write',/supervisor changed/]]) {
+    const p=await setup(scenario,c=>({...c,limits:{...c.limits,maxTasks:scenario==='supervisor-limit'?1:5}}));
+    const s=await startRun(p,'Fix feature',{}, {supervise:true});
+    assert.equal(s.status,'blocked'); assert.match(s.question,regex);
+    assert.equal(s.completed.length,1); assert.equal(s.tasks.length,1);
+    assert.equal(s.finalEvidence,undefined);
+  }
+});
+test('supervisor unresolved decision cannot turn into acceptance on resume when cap is exhausted',async()=>{
+  const p=await setup('supervisor-blocked',c=>({...c,supervision:{maxReplans:1}}));
+  const s=await startRun(p,'Fix feature',{}, {supervise:true});
+  assert.equal(s.status,'blocked'); assert.match(s.question,/Approve expected/);
+  const resumed=await resumeRun(p,s.id,'Please continue');
+  assert.equal(resumed.status,'blocked'); assert.match(resumed.question,/decision budget exhausted/);
+  assert.equal(resumed.agentCalls,s.agentCalls);
+});
+test('discovery and checkpoint use existing shared agent budget',async()=>{
+  const p=await setup('supervised-extend',c=>({...c,limits:{...c.limits,maxAgentCalls:2}}));
+  const s=await startRun(p,'Fix feature',{}, {supervise:true});
+  assert.equal(s.status,'blocked'); assert.equal(s.agentCalls,2);
+  assert.equal(s.completed.length,0);
+});
+test('backlog dependencies require integrated accepted commits, not just ready candidates',async()=>{
+  const p=await setup('happy');
+  await writeFile(join(p.root,'.autodev/backlog.json'),JSON.stringify({version:1,goals:[
+    {id:'next',title:'Next',priority:10,approved:true,acceptance:[],dependsOn:['first']},
+    {id:'first',title:'First',priority:1,approved:true,acceptance:[]}
+  ]}));
+  await git(p.root,'add','-A'); await git(p.root,'commit','-m','backlog');
+  assert.equal((await selectGoal(p)).id,'first');
+  const s=await startRun(p);
+  assert.equal(s.status,'ready',s.question);
+  await assert.rejects(selectGoal(p),/dependency blockers/);
+  await git(p.root,'merge','--ff-only',s.branch);
+  assert.equal((await selectGoal(p)).id,'next');
+});
+test('backlog refuses unknown dependencies and cycles',async()=>{
+  const p=await setup('happy');
+  const write=goals=>writeFile(join(p.root,'.autodev/backlog.json'),JSON.stringify({version:1,goals}));
+  const g=(id,dependsOn)=>({id,title:id,priority:1,approved:true,acceptance:[],dependsOn});
+  await write([g('a',['b'])]); await assert.rejects(selectGoal(p),/Unknown backlog dependency/);
+  await write([g('a',['b']),g('b',['a'])]); await assert.rejects(selectGoal(p),/Cyclic backlog dependency/);
+});
+test('supervision limits validated; prior unmetered run cannot be resumed',async()=>{
+  for (const supervision of [{maxReplans:0},{maxFindings:51},{unrecognized:true}]) {
+    assert.throws(()=>validateConfig({...DEFAULT_CONFIG,checks:{task:[],final:[check]},supervision}),/supervision/);
+  }
+  const p=await setup('no-usage');
+  const s=await startRun(p,'Fix feature',{}, {supervise:true});
+  assert.equal(s.status,'blocked'); assert.equal(s.unknownUsageCalls,1);
+  await assert.rejects(resumeRun(p,s.id,'continue'),/usage is unknown/);
+});

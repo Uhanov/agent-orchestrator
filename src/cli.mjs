@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
-import { initProject, openProject, listRuns, unlock, readJson, validateConfig, projectRoot, runDir } from './project.mjs';
+import { initProject, openProject, listRuns, unlock, readJson, validateConfig, projectRoot, runDir, backlogQueue } from './project.mjs';
 import { startRun, resumeRun } from './engine.mjs';
 import { interactiveRequest } from './preferences.mjs';
 import { planRelease, releaseMarkdown } from './release.mjs';
@@ -11,30 +11,33 @@ import { renderReport } from './report.mjs';
 const usage = `Autodev — bounded local autonomous development
 
   autodev init [--preset auto|generic]
-  autodev chat
+  autodev chat [--supervise]
+  autodev supervise [--goal "Outcome"]
   autodev run [--goal "Outcome"]
   autodev resume RUN_ID --answer "Owner guidance"
   autodev status
+  autodev queue
   autodev report [RUN_ID]
   autodev release-plan [--current X.Y.Z] [--from TAG_OR_COMMIT]
   autodev unlock
 
 --project DIR  Target git repository (default: current directory)
 For a Git submodule, replace autodev with node tools/agent-orchestrator/src/cli.mjs.
-run without --goal selects the highest-priority new approved backlog goal.
+run or supervise without --goal selects the highest-priority new approved backlog goal.
 Changes stay on a candidate branch, never auto-merged or pushed.
 `;
 function show(s) {
-  console.log(JSON.stringify({ id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question }, null, 2));
+  console.log(JSON.stringify({ id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
 }
 try {
   const { values, positionals } = parseArgs({ options: {
-    project: { type:'string', default: process.cwd() }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}
+    project: { type:'string', default: process.cwd() }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}
   }, allowPositionals: true });
   const [cmd, id, ...extra] = positionals;
   if (values.version) console.log((await readJson(new URL('../package.json',import.meta.url))).version);
   else if (!cmd || values.help || cmd === 'help') console.log(usage);
   else {
+    if (values.supervise && cmd !== 'chat') throw new Error('--supervise is only used with chat; use supervise command otherwise');
     if (extra.length || (id && !['resume','report'].includes(cmd))) throw new Error('Unexpected arguments');
     if (cmd === 'init') {
       if (values.preset && !['auto','generic'].includes(values.preset)) throw new Error('Unknown preset');
@@ -45,7 +48,8 @@ try {
       console.log(releaseMarkdown(await planRelease(await projectRoot(values.project), {current:values.current, from:values.from})));
     } else {
       const project = await openProject(values.project);
-      if (cmd === 'status') for (const s of await listRuns(project)) show(s);
+      if (cmd === 'queue') console.log(JSON.stringify(await backlogQueue(project),null,2));
+      else if (cmd === 'status') for (const s of await listRuns(project)) show(s);
       else if (cmd === 'report') {
         const state = id ? await readJson(join(runDir(project,id),'state.json')) : (await listRuns(project))[0];
         if (!state) throw new Error('No runs available');
@@ -57,16 +61,16 @@ try {
         const config=validateConfig(await readJson(join(project.root,'.autodev','config.json')));
         const rl=createInterface({input:process.stdin,output:process.stdout});
         let request;
-        try { request=await interactiveRequest(project,config,p=>rl.question(p)); }
+        try { request=await interactiveRequest(project,config,p=>rl.question(p),console.log,{supervise:!!values.supervise}); }
         finally { rl.close(); }
         if (request) {
-          const result=await startRun(project,request.goal,request.preferences);
+          const result=await startRun(project,request.goal,request.preferences,{supervise:!!values.supervise});
           show(result);
           if(result.status!=='ready') process.exitCode=2;
         } else console.log('Cancelled; no agent was invoked.');
-      } else if (cmd === 'run' || cmd === 'resume') {
+      } else if (cmd === 'run' || cmd === 'supervise' || cmd === 'resume') {
         if (cmd === 'resume' && !id) throw new Error('Provide a run ID');
-        const result = cmd === 'run' ? await startRun(project, values.goal) : await resumeRun(project, id, values.answer);
+        const result = cmd !== 'resume' ? await startRun(project, values.goal, {}, {supervise:cmd === 'supervise'}) : await resumeRun(project, id, values.answer);
         show(result);
         if (result.status !== 'ready') process.exitCode = 2;
       } else throw new Error('Unknown command: ' + cmd);

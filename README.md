@@ -55,6 +55,43 @@ autodev release-plan
 
 Use `--project /path/to/target` from anywhere. Without an explicit goal, the highest-priority not-yet-started approved backlog item is chosen. One run handles one goal and a bounded sequence of tasks. It does not merge or push.
 
+## Supervised development (v0.4)
+
+Opt in when a goal is broader than a known implementation task:
+
+```sh
+autodev supervise --goal "Find and fix reproducible settings synchronization regressions"
+autodev chat --supervise
+autodev queue
+autodev report
+```
+
+The same engine, isolated candidate branch, and budget are used. The existing `run` and `chat` commands keep their previous behavior.
+
+1. A read-only discovery agent proposes concrete defects and improvement candidates. Each must reference a tracked regular file and an exact source excerpt in the committed snapshot. This verifies provenance, not correctness of the diagnosis. Duplicates are removed. Findings are recorded with in-scope/out-of-scope/owner-required labels; they do not grant authorization.
+2. The planner builds a task queue for the original owner-approved goal. Out-of-scope findings are report-only; decisions that change product behavior, design, dependencies, permissions, budget or external services still require owner action.
+3. The normal developer/check/reviewer cycle runs each task. When the queue drains, a read-only supervisor can append necessary work, ask for a decision, or indicate readiness for the independent final gate. It cannot remove tasks, change accepted criteria, exceed limits, commit or approve its own changes.
+4. The final gate retains all existing checks and criterion evidence. An unresolved supervisor decision blocks acceptance even on resume. A successful supervisor decision is not acceptance.
+
+Optional owner configuration (defaults shown):
+
+```json
+{
+  "supervision": {
+    "maxFindings": 10,
+    "maxReplans": 2
+  }
+}
+```
+
+All additional calls consume the existing maxAgentCalls, token and time budget. Findings and checkpoint calls have separate bounded counts (1–50); tasks share maxTasks. Discovery/supervisor use the planner model by default. They can be separately configured via `codex.models.discovery` and `codex.models.supervisor`. Old project configs and version-2 run states remain compatible. Unknown usage or uncertain side effects require inspection and a new metered run, not automatic retry.
+
+### Queue dependencies
+
+Approved backlog goals can declare `"dependsOn": ["earlier-goal-id"]`. The queue rejects unknown dependencies and cycles. A dependency is satisfied only when an independently accepted candidate's exact commit is an ancestor of the current target HEAD and the earlier goal still matches its accepted specification. Mere branch readiness is not integration; squash/cherry-pick is intentionally not inferred. `autodev queue` shows eligibility, blockers and latest run. One invocation still handles one approved goal, not an unbounded daemon or automatic multi-goal merge.
+
+This release provides source-based discovery and bounded sequential replanning at clean checkpoints. Browser QA, mid-task replanning, parallel work, durable recovery of uncertain operations, multi-goal integration and provider-level cost reservation remain future work.
+
 ## How it works
 
 ```mermaid
@@ -156,7 +193,7 @@ For continuous progress within a goal, all planned tasks run automatically. New 
 
 Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. The economy mode lowers existing caps; balanced and thorough modes keep the configured limits (you choose the models). A user-entered token cap is never allowed to exceed the project's configured ceiling.
 
-The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.3; provider subscriptions and pricing differ.
+The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.4; provider subscriptions and pricing differ.
 
 Task gates should be fast; final gates should cover the complete project. Keep focused checks near changed behaviors. Do not configure watch-mode commands as gates. Existing scripts execute only after starting a run, and are assumed trusted.
 

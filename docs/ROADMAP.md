@@ -26,29 +26,36 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Exact cost estimation with configured provider prices and conservative reservation. Keep subscription quotas distinct from API charges.
 - Stack discovery for Python, monorepos, additional package managers, CI.
 
-## v0.4 — autonomous QA and knowledge
+## v0.4 — supervised development (implemented)
 
-- Read-only discovery of reproducible bugs, regressions, dead code, duplication, security and performance issues. Submit findings as proposed backlog entries.
-- Functional browser QA, accessibility, visual comparison and screenshot evidence. Never claim a visual check based on a static build.
-- Extend current path/domain selection to dependency-graph impact mapping and environment/dependency-aware cache.
-- Extend owner-reviewed learning candidates into a deduplicated approval workflow and cross-run metrics.
-- Goal-level checkpoints, robust pause/cancel and budget-aware recovery.
+- Opt-in bounded supervision: committed-source discovery candidates, scoped task planning and append-only replanning at clean checkpoints.
+- Independent final review remains mandatory; owner decisions, unknown usage and uncertain outcomes fail closed.
+- Approved backlog dependencies, queue status, exact accepted commit integration checks and shared budgets.
+- Existing CLI chat plus supervised mode; private reports of findings and decisions.
 
-## v0.5 — queue and parallel scheduling
+## v0.5 — autonomous QA and knowledge
 
-- Approved goals on a controlled integration candidate; plan dependencies and exclusive path scopes.
+- Functional browser QA, accessibility, visual comparison and screenshot/video evidence. Never claim a visual check based on a static build.
+- Isolated runtime per worktree, app lifecycle, logs and metrics, reproducers and before/after evidence.
+- Extend path/domain selection to dependency-graph impact mapping and environment/dependency-aware cache.
+- Owner-reviewed learning approval, cross-run metrics and eval suites; real project pilot.
+- Goal-level checkpoints, safe pause/cancel and budget-aware recovery.
+
+## v0.6 — multi-agent queue and runtime
+
+- Approved multi-goal integration candidate, task dependency graph and exclusive path scopes.
 - Parallel workers only for independent tasks with isolated worktrees, merge conflict handling and revalidation.
-- Adaptive agent selection based on measured task quality, difficulty and user budget.
+- Provider adapters and adaptive model selection based on measured task quality, difficulty and user budget.
 - Escalation policies, finite retries, progress detection and clear stop conditions.
 
-## v0.6 — interactive workspace
+## v0.7 — interactive workspace
 
 - Chat-first onboarding, goals, model and provider choices, run policies and budget controls.
 - Dashboard for plan, agents, worktree status, acceptance evidence, costs, decisions, queue and logs.
 - Pause, reprioritize, respond to decisions and resume; no silent change of autonomy mode.
 - CLI remains a first-class interface and supports automation without UI.
 
-## v0.7 — release and distribution
+## v0.8 — release and distribution
 
 - Opt-in PR workflow with external CI requirements and owner-defined merge policy.
 - Verified version and changelog generation, reviewed release notes, migration and rollback checks.

@@ -26,6 +26,14 @@ export function renderReport(s) {
     lines.push('', '## Learning candidates (owner review required)');
     for (const i of lessons) lines.push('- '+oneLine(i.kind)+' → '+i.resolvedBy+': '+oneLine(i.learning));
   }
+  if (s.supervision) {
+    lines.push('', '## Supervised discovery (candidates, not verified defects)');
+    for (const f of s.supervision.findings) lines.push('- '+oneLine(f.id+' ['+f.disposition+'/'+f.category+'] '+f.title+' — '+f.path+' @ '+f.commit.slice(0,8)+': '+f.rationale));
+    if (!s.supervision.findings.length) lines.push('- No candidates recorded.');
+    lines.push('', '## Checkpoint decisions');
+    for (const d of s.supervision.decisions) lines.push('- '+oneLine(d.action+' @ '+d.commit.slice(0,8)+': '+d.reason+'; added: '+d.added.join(', ')));
+    lines.push('- Supervision calls: '+s.supervision.replans+'/'+s.supervision.limits.maxReplans);
+  }
   if (s.question) lines.push('', '## Owner action',oneLine(s.question));
   lines.push('', 'Local report. Verify findings and redact private project details before sharing.');
   return lines.join('\n')+'\n';
