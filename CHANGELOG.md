@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Programmatic criterion and gate-receipt validation with explicit scope, owner requirement coverage and exact-tree evidence.
+- Additive path/risk-selected checks; opt-in deterministic task-only cache; original task and final checks unchanged.
+- Domain-specific rules and context selection, regression prevention and bounded repeated-failure detection.
+- Private incident-to-commit learning candidates, scope-aware reports and negative-path tests.
+- Config version 1 remains compatible; old active run states require a new run.
+
 ## 0.2.0
 
 - Built-in cross-project engineering quality policy and extensible project rules.

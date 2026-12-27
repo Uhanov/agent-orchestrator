@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,6 +58,8 @@ test('task check failure repairs automatically before accepting', async () => {
   const s = await startRun(p,'Fix feature');
   assert.equal(s.status,'ready',s.question); assert.equal(s.agentCalls,5);
   assert.equal(s.incidents[0].kind,'task-check');
+  assert.equal(s.incidents[0].resolvedBy,s.expectedHead);
+  assert.match(s.incidents[0].learning,/regression assertion/);
 });
 test('final check failure creates bounded repair task', async () => {
   const p = await setup('repair', c => ({ ...c, checks:{task:[],final:[check]} }));
@@ -67,7 +69,7 @@ test('final check failure creates bounded repair task', async () => {
 test('repeated failure blocks without committing failed task', async () => {
   const p = await setup('always-fail');
   const s = await startRun(p,'Fix feature');
-  assert.equal(s.status,'blocked'); assert.match(s.question,/Repair limit/);
+  assert.equal(s.status,'blocked'); assert.match(s.question,/Repeated failure/);
   assert.equal(s.completed.length,0); assert.equal(s.expectedHead,s.base);
 });
 test('protected files block run before review/commit', async () => {
@@ -116,4 +118,68 @@ test('init is non-destructive and refuses to run on dirty target', async () => {
   await writeFile(join(p.root,'feature.txt'),'owner work');
   await assert.rejects(startRun(p,'Fix feature'),/clean committed/);
   assert.equal(await readFile(join(p.root,'feature.txt'),'utf8'),'owner work');
+});
+test('typed receipts are required; invented receipt blocks green checks', async () => {
+  const quality = {gates:[{id:'unit-feature',argv:check,scope:'unit',stage:'both',paths:['feature.txt'],cache:true}]};
+  const p = await setup('typed',c=>({...c,quality}));
+  const s = await startRun(p,'Fix feature');
+  assert.equal(s.status,'ready',s.question);
+  assert.deepEqual(s.gateHistory.map(h=>h.checks.map(c=>c.id)),[['legacy-task-1','unit-feature'],['legacy-final-1','unit-feature']]);
+  assert.equal(s.gateHistory[1].checks[1].reused,undefined);
+  assert.notEqual(s.gateHistory[0].checks[1].seq,s.gateHistory[1].checks[1].seq);
+  const bad = await setup('fake-evidence',c=>({...c,quality}));
+  const rejected = await startRun(bad,'Fix feature');
+  assert.equal(rejected.status,'blocked');
+  assert.equal(rejected.completed.length,0);
+  assert.match(rejected.incidents[0].message,/mismatched gate receipt/);
+});
+test('same-tree opt-in cache never skips legacy checks', async () => {
+  const p = await setup('review-reject',c=>({...c,quality:{gates:[{id:'cache-unit',argv:check,scope:'unit',stage:'both',cache:true}]}}));
+  const s = await startRun(p,'Fix feature');
+  assert.equal(s.status,'blocked');
+  assert.equal(s.gateHistory.length,2);
+  assert.equal(s.gateHistory[1].checks[0].reused,undefined);
+  assert.equal(s.gateHistory[1].checks[1].reused,true);
+});
+test('gate modifying the candidate invalidates its evidence before review', async () => {
+  const mutate=[process.execPath,'-e',"require('fs').writeFileSync('feature.txt','mutated')"];
+  const p=await setup('happy',c=>({...c,quality:{gates:[{id:'mutation',argv:mutate,scope:'unit',stage:'task'}]}}));
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'blocked');
+  assert.match(s.question,/changed during checks/);
+  assert.equal(s.agentCalls,2);
+  assert.equal(s.completed.length,0);
+});
+test('domain context is scoped, deduplicated and absent from planning', async () => {
+  const p = await setup('scoped-context',c=>({...c,quality:{contextByDomain:{ui:['docs/ui.md','docs/ui-copy.md'],security:['docs/security.md']}}}));
+  await mkdir(join(p.root,'docs'));
+  await writeFile(join(p.root,'docs/ui.md'),'UI_CONTEXT_MARKER');
+  await writeFile(join(p.root,'docs/ui-copy.md'),'UI_CONTEXT_MARKER');
+  await writeFile(join(p.root,'docs/security.md'),'SECURITY_CONTEXT_MARKER');
+  await git(p.root,'add','-A'); await git(p.root,'commit','-m','context');
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'ready',s.question);
+});
+test('plan missing owner criterion coverage blocks before developer call',async()=>{
+  const p=await setup('omit-goal');
+  const s=await startRun(p,{title:'Fix feature',acceptance:['feature equals ok']});
+  assert.equal(s.status,'blocked');
+  assert.match(s.question,/does not cover/);
+  assert.equal(s.agentCalls,1);
+});
+test('a commit hook cannot replace the reviewed tree and still pass',async()=>{
+  const p=await setup('happy');
+  await writeFile(join(p.root,'.git/hooks/pre-commit'),'#!/bin/sh\nprintf tampered > feature.txt\ngit add feature.txt\n',{mode:0o700});
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'blocked');
+  assert.match(s.question,/Commit differs from reviewed snapshot/);
+  assert.equal(s.completed.length,0);
+  assert.equal(s.inFlight,'commit');
+});
+test('unavailable required verification scope blocks before reviewer',async()=>{
+  const p=await setup('typed');
+  const s=await startRun(p,'Fix feature');
+  assert.equal(s.status,'blocked');
+  assert.match(s.question,/Required verification scope unavailable/);
+  assert.equal(s.agentCalls,2);
 });

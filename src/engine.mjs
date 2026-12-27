@@ -1,10 +1,11 @@
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { execute, git, passed } from './process.mjs';
 import { atomicJson, readJson, validateConfig, getContext, selectGoal, runDir, acquireLock } from './project.mjs';
 import { callCodex, rolePrompt, COMMIT_KINDS } from './roles.mjs';
+import { classify, selectGates, criteriaFor, finalCriteria, evidenceError, contextFiles } from './quality.mjs';
 import { applyPreferences } from './preferences.mjs';
 
 class Blocked extends Error {}
@@ -64,10 +65,23 @@ function session(project, state) {
     budget();
     return res.value;
   }
-  async function commands(kind, list) {
+  async function scopedContext(domains) {
+    const files = contextFiles(state.config, domains);
+    if (!files.length) return state.context;
+    assert(await git(project.root,'rev-parse','HEAD') === state.base && await clean(project.root), 'Original project context changed during run; start a new run.');
+    return getContext(project.root, [...state.config.contextFiles, ...files]);
+  }
+  async function commands(kind, list, tree) {
     const results = [];
-    for (const argv of list) {
+    for (const gate of list) {
       budget();
+      const {argv,id,scope} = Array.isArray(gate) ? {argv:gate} : gate;
+      const key = JSON.stringify([tree,id,argv,scope]);
+      if (kind === 'task' && gate.cache && state.gateCache[key]) {
+        await assertSnapshot(state, tree);
+        results.push({...state.gateCache[key], reused:true});
+        continue;
+      }
       const seq = ++state.commandCount;
       state.inFlight = kind;
       await save();
@@ -77,13 +91,31 @@ function session(project, state) {
       });
       state.inFlight = null;
       await save();
-      results.push({ argv, passed: passed(result), code: result.code, timedOut: result.timedOut, output: (result.stdout + '\n' + result.stderr).slice(-6000) });
+      if (tree) await assertSnapshot(state, tree);
+      results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, output: (result.stdout + '\n' + result.stderr).slice(-6000) });
+      if (kind === 'task' && gate.cache && passed(result)) state.gateCache[key] = results.at(-1);
+      await save();
       if (!passed(result)) break;
     }
     return results;
   }
-  function incident(kind,message) {
-    (state.incidents ||= []).push({kind,message:String(message).slice(0,2000),at:now()});
+  async function incident(kind,message,tree,domains,checks = []) {
+    const stable = checks.filter(c => !c.passed).map(c => [c.id,c.code,c.timedOut]);
+    const fingerprint = createHash('sha256').update(JSON.stringify([kind,stable.length ? stable : message])).digest('hex');
+    const repeats = state.incidents.some(i => i.fingerprint === fingerprint && i.tree === tree && (kind.startsWith('final-') || i.taskIndex === state.taskIndex) && !i.resolvedBy);
+    state.incidents.push({kind,message:String(message).slice(0,2000),at:now(),tree,domains,fingerprint,taskIndex:state.taskIndex, repeated:repeats});
+    await save();
+    assert(!repeats, 'Repeated failure on unchanged candidate; owner investigation required: '+kind);
+  }
+  function resolveIncidents(commit, review, final = false) {
+    for (const i of state.incidents.filter(i => !i.resolvedBy && (final || (i.kind.startsWith('task-') && i.taskIndex === state.taskIndex)))) {
+      i.resolvedBy = commit;
+      i.learning = review.lesson || 'Root cause/prevention not established; investigate before promoting to project memory.';
+      i.resolutionEvidence = review.evidence;
+    }
+  }
+  function recordGates(stage, tree, domains, skipped, checks) {
+    state.gateHistory.push({stage,tree,domains,skipped,checks});
   }
   const failEvidence = results => results.filter(r => !r.passed).map(r => JSON.stringify(r)).join('\n');
   async function processTasks() {
@@ -97,27 +129,34 @@ function session(project, state) {
         await assertAllowed(state);
         state.attempt++;
         await save();
-        const implementation = await agent('developer', { goal: state.goal, context: state.context, task: current, feedback: state.feedback });
+        const declared = classify(current.domains, await changedPaths(state.worktree));
+        const implementation = await agent('developer', { goal: state.goal, context: await scopedContext(declared), domains:declared, task: current, feedback: state.feedback });
         await assertAllowed(state);
         if (implementation.status === 'blocked') throw new Blocked(implementation.question);
         const paths = await changedPaths(state.worktree);
         // No-op tasks can be legitimate, but still must pass gates and an independent reviewer.
         await git(state.worktree, 'add', '-A');
         const tree = await git(state.worktree, 'write-tree');
-        const checks = await commands('task', state.config.checks.task);
+        const domains = classify(current.domains,paths);
+        const criteria = criteriaFor(current,state.taskIndex);
+        const {gates,skipped} = selectGates(state.config,'task',paths,domains);
+        const checks = await commands('task', gates, tree);
+        recordGates('task',tree,domains,skipped,checks);
         await assertSnapshot(state, tree);
         if (checks.some(r => !r.passed)) {
           state.feedback = 'Required check failed. Fix root cause without weakening tests. ' + failEvidence(checks);
-          incident('task-check',state.feedback);
+          await incident('task-check',state.feedback,tree,domains,checks);
           await save();
           continue;
         }
-        const review = await agent('reviewer', { goal: state.goal, context: state.context, task: current, checks });
+        assert(criteria.every(c => c.scope === 'inspection' || checks.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable for task; configure an applicable gate.');
+        const review = await agent('reviewer', { goal: state.goal, context: await scopedContext(domains), domains, task: current, criteria, checks, feedback:state.feedback });
         await assertSnapshot(state, tree);
         if (review.verdict === 'blocked') throw new Blocked(review.findings.join('\n'));
-        if (review.verdict === 'fail') {
-          state.feedback = 'Independent review rejected the change: ' + review.findings.join('\n');
-          incident('task-review',state.feedback);
+        const rejection = evidenceError(criteria,review,checks);
+        if (rejection) {
+          state.feedback = 'Independent review rejected the change: ' + rejection;
+          await incident('task-review',state.feedback,tree,domains);
           await save();
           continue;
         }
@@ -125,11 +164,14 @@ function session(project, state) {
           state.inFlight = 'commit';
           await save();
           await git(state.worktree, 'commit', '-m', (COMMIT_KINDS.includes(current.kind) ? current.kind : 'chore') + ': ' + current.title.replace(/[\r\n]/g, ' ').slice(0, 100));
-          state.expectedHead = await git(state.worktree, 'rev-parse', 'HEAD');
+          const committed = await git(state.worktree, 'rev-parse', 'HEAD');
+          assert(await git(state.worktree,'rev-parse','HEAD^{tree}') === tree && await git(state.worktree,'rev-parse','HEAD^') === state.expectedHead && await git(state.worktree,'branch','--show-current') === state.branch, 'Commit differs from reviewed snapshot or parent; inspect manually.');
+          state.expectedHead = committed;
           assert(await clean(state.worktree), 'Commit hook changed the worktree; inspect manually.');
           state.inFlight = null;
         }
-        state.completed.push({ title: current.title, commit: state.expectedHead, evidence: review.evidence, noChanges: !paths.length });
+        resolveIncidents(state.expectedHead,review);
+        state.completed.push({ domains, tree, title: current.title, commit: state.expectedHead, evidence: review.evidence, noChanges: !paths.length });
         state.taskIndex++;
         state.attempt = 0;
         state.feedback = '';
@@ -146,16 +188,24 @@ function session(project, state) {
     const baseDiff = await changedPaths(state.worktree, state.base);
     assert(!protectedChanges(baseDiff, state.config).length, 'Final branch contains protected changes.');
     const tree = await git(state.worktree, 'write-tree');
-    const checks = await commands('final', state.config.checks.final);
+    const domains = classify(state.tasks.flatMap(t => t.domains),baseDiff);
+    const {gates,skipped} = selectGates(state.config,'final',baseDiff,domains);
+    const checks = await commands('final', gates, tree);
+    recordGates('final',tree,domains,skipped,checks);
     await assertSnapshot(state, tree);
-    if (checks.some(r => !r.passed)) { const message='Final check failed: ' + failEvidence(checks); incident('final-check',message); return message; }
+    if (checks.some(r => !r.passed)) { const message='Final check failed: ' + failEvidence(checks); await incident('final-check',message,tree,domains,checks); return message; }
+    const criteria = finalCriteria(state);
+    const receipts = [...new Map([...state.gateHistory.filter(h => h.stage === 'task' && h.tree === tree).flatMap(h => h.checks.filter(c => c.passed)), ...checks].map(c => [c.id,c])).values()];
+    assert(criteria.every(c => c.scope === 'inspection' || receipts.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable on final tree; configure an applicable final gate.');
     const review = await agent('reviewer', {
-      goal: state.goal, context: state.context, final: true,
-      task: { baseCommit: state.base, candidateCommit: state.expectedHead, plannedTasks: state.tasks, completed: state.completed }, checks
+      goal: state.goal, context: await scopedContext(domains), domains, criteria, feedback:state.incidents.filter(i => !i.resolvedBy).map(i => i.message), final: true,
+      task: { baseCommit: state.base, candidateCommit: state.expectedHead, plannedTasks: state.tasks, completed: state.completed }, checks:receipts
     });
     await assertSnapshot(state, tree);
     if (review.verdict === 'blocked') throw new Blocked(review.findings.join('\n'));
-    if (review.verdict === 'fail') { const message='Final independent review failed: ' + review.findings.join('\n'); incident('final-review',message); return message; }
+    const rejection = evidenceError(criteria,review,receipts);
+    if (rejection) { const message='Final independent review failed: ' + rejection; await incident('final-review',message,tree,domains); return message; }
+    resolveIncidents(state.expectedHead,review,true);
     state.finalEvidence = review.evidence;
     return null;
   }
@@ -177,11 +227,13 @@ function session(project, state) {
       if (!state.tasks.length) {
         state.phase = 'planning';
         await save();
-        const plan = await agent('planner', { goal: state.goal, context: state.context, maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
+        const plan = await agent('planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:{legacy:state.config.checks,adaptive:state.config.quality?.gates || [],contextByDomain:state.config.quality?.contextByDomain || {}}, maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
         await assertBranch(state);
         assert(await clean(state.worktree), 'Read-only planner changed the worktree.');
         if (plan.status === 'blocked') throw new Blocked(plan.question);
         assert(plan.tasks.length <= state.config.limits.maxTasks, 'Plan exceeds configured task cap; narrow the goal.');
+        const covered = new Set(plan.tasks.flatMap(t => t.goalCriteria));
+        assert([...covered].every(i => i <= state.goal.acceptance.length) && state.goal.acceptance.every((_,i) => covered.has(i+1)), 'Plan does not cover every owner acceptance criterion; revise plan.');
         state.tasks = plan.tasks;
         state.feedback = '';
         await save();
@@ -191,7 +243,7 @@ function session(project, state) {
         const failure = await finalGate();
         if (!failure) break;
         assert(state.tasks.length < state.config.limits.maxTasks, failure + '\nTask budget exhausted.');
-        state.tasks.push({ title: 'Repair final acceptance failure ' + (state.tasks.length + 1), description: failure, kind: 'fix', acceptance: ['Resolve the reported failure without weakening checks or changing unrelated behavior.'] });
+        state.tasks.push({ title: 'Repair final acceptance failure ' + (state.tasks.length + 1), description: failure, kind: 'fix', domains: classify(state.tasks.flatMap(t => t.domains)), goalCriteria:[], acceptance: [{description:'Resolve the reported failure without weakening checks or changing unrelated behavior.',scope:'inspection'}] });
         state.feedback = failure;
         await save();
       }
@@ -226,9 +278,9 @@ export async function startRun(project, explicitGoal, preferences = {}) {
     const branch = 'autodev/' + id;
     await git(project.root, 'worktree', 'add', '-b', branch, worktree, base);
     const state = {
-      version: 1, id, goal, config, context, base, expectedHead: base, worktree, branch,
+      version: 2, id, goal, config, context, base, expectedHead: base, worktree, branch,
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
-      status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: []
+      status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
     const s = session(project, state);
     await s.save();
@@ -239,6 +291,7 @@ export async function resumeRun(project, id, answer) {
   const release = await acquireLock(project);
   try {
     const state = await readJson(join(runDir(project, id), 'state.json'));
+    assert(state.version === 2, 'Older run state cannot be resumed safely; start a new run from a validated commit.');
     assert(state.status !== 'ready', 'Run already accepted.');
     assert(!state.inFlight, 'Previous command outcome is uncertain; inspect worktree and logs. Start a new run from a validated commit if needed.');
     assert(typeof answer === 'string' && answer.trim(), 'Resume requires explicit owner guidance using --answer.');

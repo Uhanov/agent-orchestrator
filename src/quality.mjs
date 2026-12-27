@@ -1,0 +1,59 @@
+// Owner-configured additive gates; agent output never supplies executable commands.
+export const DOMAINS = ['core','ui','security','data','integration','release','docs'];
+export const SCOPES = ['inspection','command','unit','integration','browser','production-like','external'];
+const patterns = {
+  ui: /(?:^|\/)(?:components?|pages?|views?|ui|styles?|i18n|locales?|assets?)(?:\/|\.)|\.(?:vue|tsx|jsx|svelte|css|scss)$/i,
+  security: /(?:^|[/._-])(?:auth|authorization|permissions?|security|secrets?|sessions?|oauth|acl)(?:[/._-]|$)/i,
+  data: /(?:^|[/._-])(?:migrations?|schema|database|db|storage|models?|repositories)(?:[/._-]|$)/i,
+  integration: /(?:^|[/._-])(?:api|webhooks?|payments?|billing|integrations?|clients?)(?:[/._-]|$)/i,
+  release: /(?:^|[/._-])(?:docker|compose|deploy|ci|workflows|release|config|infra)(?:[/._-]|$)/i,
+  docs: /(?:^|\/)docs\/|\.md$/i
+};
+export function classify(declared = [], paths = []) {
+  return [...new Set(['core', ...declared, ...Object.entries(patterns).filter(([,re]) => paths.some(p => re.test(p))).map(([d]) => d)])].sort();
+}
+export function validateQuality(q, validArgv, validPaths) {
+  if (q === undefined) return;
+  if (!q || typeof q !== 'object' || Array.isArray(q) || Object.keys(q).some(k => !['gates','contextByDomain'].includes(k))) throw new Error('Invalid quality config');
+  const ids = new Set();
+  if (q.gates !== undefined && !Array.isArray(q.gates)) throw new Error('Invalid quality.gates');
+  for (const g of q.gates || []) {
+    if (!g || Object.keys(g).some(k => !['id','argv','stage','scope','paths','domains','cache'].includes(k)) ||
+        typeof g.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(g.id) || g.id.startsWith('legacy-') || ids.has(g.id) ||
+        !validArgv(g.argv) || !['task','final','both'].includes(g.stage) || !SCOPES.slice(1).includes(g.scope) ||
+        (g.paths !== undefined && (!validPaths(g.paths) || !g.paths.length)) ||
+        (g.domains !== undefined && (!Array.isArray(g.domains) || !g.domains.length || g.domains.some(d => !DOMAINS.includes(d)))) ||
+        (g.cache !== undefined && typeof g.cache !== 'boolean') ||
+        (g.cache && !['unit','command'].includes(g.scope))) throw new Error('Invalid/duplicate quality gate: ' + g?.id);
+    ids.add(g.id);
+  }
+  if (q.contextByDomain !== undefined && (!q.contextByDomain || typeof q.contextByDomain !== 'object' || Array.isArray(q.contextByDomain) || Object.entries(q.contextByDomain).some(([d,p]) => !DOMAINS.includes(d) || !validPaths(p)))) throw new Error('Invalid quality.contextByDomain');
+}
+export function selectGates(config, stage, paths, domains) {
+  const mandatory = (config.checks[stage] || []).map((argv,i) => ({ id: 'legacy-'+stage+'-'+(i+1), argv, scope:'command' }));
+  const candidates = (config.quality?.gates || []).filter(g => g.stage === stage || g.stage === 'both');
+  const selected = candidates.filter(g => (!g.paths || g.paths.some(p => paths.some(f => f === p || f.startsWith(p+'/')))) && (!g.domains || g.domains.some(d => domains.includes(d))));
+  return { gates:[...mandatory,...selected], skipped:candidates.filter(g => !selected.includes(g)).map(g => g.id) };
+}
+export function criteriaFor(task, index) {
+  return task.acceptance.map((c,i) => ({...c,id:'task-'+(index+1)+'-'+(i+1)}));
+}
+export function finalCriteria(state) {
+  return [...state.goal.acceptance.map((description,i) => ({id:'goal-'+(i+1),description,scope:'inspection'})), ...state.tasks.flatMap(criteriaFor)];
+}
+export function evidenceError(criteria, review, checks) {
+  if (review.verdict !== 'pass') return review.findings.join('\n');
+  const seen = new Set();
+  for (const e of review.evidence) {
+    const criterion = criteria.find(c => c.id === e.id);
+    if (!criterion || seen.has(e.id)) return 'Unknown or duplicate criterion: '+e.id;
+    seen.add(e.id);
+    if (e.scope !== criterion.scope || e.status !== 'verified') return 'Criterion not verified at required scope: '+e.id;
+    if (e.scope !== 'inspection' && !e.checkIds.length) return 'Missing gate receipt for '+e.id;
+    if (e.checkIds.some(id => !checks.some(c => c.id === id && c.passed && (e.scope === 'inspection' || c.scope === e.scope)))) return 'Invalid or mismatched gate receipt for '+e.id;
+  }
+  return criteria.some(c => !seen.has(c.id)) ? 'Missing criterion evidence: '+criteria.filter(c => !seen.has(c.id)).map(c => c.id).join(', ') : null;
+}
+export function contextFiles(config, domains) {
+  return [...new Set(domains.flatMap(d => config.quality?.contextByDomain?.[d] || []))];
+}

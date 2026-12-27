@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, relative } from 'node:path';
 import { git } from './process.mjs';
 import { randomUUID } from 'node:crypto';
+import { validateQuality } from './quality.mjs';
 import { detectProject } from './detect.mjs';
 
 export const STANDARD_CONTEXT_FILES = ['AGENTS.md', '.autodev/product.md', '.autodev/rules.md', '.autodev/architecture.md', '.autodev/decisions.md', '.autodev/roadmap.md', '.autodev/regressions.md', '.autodev/lessons.md'];
@@ -34,6 +35,7 @@ export function validateConfig(c) {
   if (!c.codex.models || Object.values(c.codex.models).some(x => typeof x !== 'string' || !x.trim())) throw new Error('Invalid codex.models');
   const paths = a => Array.isArray(a) && a.every(p => typeof p === 'string' && p.length && !isAbsolute(p) && !p.split(/[\\/]/).includes('..'));
   if (!paths(c.contextFiles) || !paths(c.protectedPaths)) throw new Error('Paths must be relative to repository root');
+  validateQuality(c.quality, argv, paths);
   return c;
 }
 export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }
@@ -97,6 +99,7 @@ export function runDir(project, id) {
 }
 export async function getContext(root, files) {
   let context = '';
+  const seen = new Set();
   for (const name of [...new Set([...STANDARD_CONTEXT_FILES, ...files])]) {
     const path = resolve(root, name);
     if (!existsSync(path)) continue;
@@ -104,6 +107,8 @@ export async function getContext(root, files) {
     if (relative(root, resolved).startsWith('..')) throw new Error('Context file escapes repository: ' + name);
     const content = await readFile(resolved, 'utf8');
     if (content.length > 100_000) throw new Error('Context file too large: ' + name);
+    if (seen.has(content)) continue;
+    seen.add(content);
     context += '\n--- ' + name + ' ---\n' + content + '\n';
     if (context.length > 200_000) throw new Error('Combined context exceeds 200,000 characters; condense project memory.');
   }

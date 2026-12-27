@@ -10,7 +10,15 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Project memory structure, local run history, evidence report, Conventional Commits and a read-only semantic release plan.
 - MIT licensing, public documentation, automated mock-agent tests.
 
-## v0.3 — real-project pilots and provider interface
+## v0.3 — adaptive engineering quality (implemented)
+
+- Structured plan criteria, explicit owner requirement coverage, independent scoped evidence ledger and fail-closed validation.
+- Additive owner-configured gates selected by changed paths and risk domains; exact-tree task-only cache, mandatory final verification.
+- Domain-specific engineering rules and on-demand context, deduplicated memory, regression-first review.
+- Failure fingerprints, no-progress stop, repair-to-commit evidence and owner-reviewed learning candidates.
+- Local mock-agent and negative-path regression tests; no new dependencies.
+
+## v0.3.x — real-project pilots and provider interface
 
 - Test real headless coding CLI behavior and measure actual intervention frequency, token usage and regression escape rate.
 - Formal provider contract covering capabilities, sandbox, task context, structured output, cancellation, usage and errors.
@@ -22,8 +30,8 @@ The product is goal-driven development orchestration, not a replacement model. K
 
 - Read-only discovery of reproducible bugs, regressions, dead code, duplication, security and performance issues. Submit findings as proposed backlog entries.
 - Functional browser QA, accessibility, visual comparison and screenshot evidence. Never claim a visual check based on a static build.
-- Test impact mapping and safe test result cache keyed by code, configuration, commands and relevant dependencies.
-- Candidate memory updates reviewed alongside source changes; lessons deduplicated and bounded to prevent context bloat.
+- Extend current path/domain selection to dependency-graph impact mapping and environment/dependency-aware cache.
+- Extend owner-reviewed learning candidates into a deduplicated approval workflow and cross-run metrics.
 - Goal-level checkpoints, robust pause/cancel and budget-aware recovery.
 
 ## v0.5 — queue and parallel scheduling

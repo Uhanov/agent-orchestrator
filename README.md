@@ -10,7 +10,7 @@ The core is language-agnostic. The initial execution adapter is Codex CLI. No ho
 
 Requirements: Node.js 22+, Git, and an authenticated Codex CLI supporting noninteractive structured output, JSON events, and the declared sandbox modes.
 
-Add the repository as a Git submodule (use the actual repository URL), or run it from a separate checkout.
+Add the repository as a Git submodule, or run it from a separate checkout.
 
 ```sh
 git submodule add https://github.com/Uhanov/agent-orchestrator.git tools/agent-orchestrator
@@ -84,6 +84,38 @@ The shipped rule set applies to all roles: search and reuse existing logic; avoi
 
 Extend the baseline in `.autodev/rules.md` and existing `AGENTS.md`. These rules combine model-based review with deterministic project gates, not a magical guarantee against all bad code.
 
+## Adaptive quality and regression prevention
+
+The planner links owner acceptance criteria to tasks and declares the required verification scope for each criterion. A separate reviewer must provide one evidence record per criterion. The engine rejects missing, duplicate, failed or mismatched evidence and verifies references to successful orchestrator-owned gate receipts. Inspection is source review, not runtime verification. An actual successful command is necessary but does not prove that its assertions cover a requirement.
+
+Optional `quality` configuration adds targeted gates and domain context without replacing existing `checks.task` or `checks.final`. The latter always execute in their configured order. For example (adapt commands to scripts that actually exist in your project):
+
+```json
+{
+  "quality": {
+    "gates": [
+      {"id":"unit-feature","argv":["npm","run","test:unit"],"stage":"both","scope":"unit","paths":["src"],"cache":true},
+      {"id":"auth-integration","argv":["npm","run","test:integration"],"stage":"both","scope":"integration","domains":["security"]},
+      {"id":"browser","argv":["npm","run","test:e2e"],"stage":"both","scope":"browser","domains":["ui"]}
+    ],
+    "contextByDomain": {
+      "security":["docs/security.md"],
+      "ui":["docs/design-system.md"]
+    }
+  }
+}
+```
+
+- Selection: declared domains plus risk signals from actual changed paths; path selectors are exact paths or directory prefixes, with OR within each list and AND across lists. No selector means always applicable. Domains: core, ui, security, data, integration, release, docs. Classification is heuristic; configure unconditional gates for mandatory project-wide invariants.
+- Scopes: inspection, command (legacy gates), unit, integration, browser, production-like, external. The owner labels actual commands honestly; mocked providers/devices are not external evidence. Never configure a gate that mutates production or external services.
+- Each final runtime criterion requires matching successful evidence on the final candidate tree: use `stage:"both"` for applicable runtime checks across multiple tasks. Task receipts on older trees are insufficient.
+- Optional cache: only successful deterministic task-stage unit/command gates, within the same run and exact Git tree, command and ID. Never cache legacy/final gates. Leave caching disabled for checks dependent on external state, ignored/generated files, environment or time.
+- Domain context is loaded only when relevant, in addition to the standard project memory and explicitly configured files. Duplicate content is omitted; oversized context fails closed. Keep domain documents concise.
+- Failed checks/reviews produce private incidents with a fingerprint, affected domains and checked tree. Repeating the same failure on the same candidate stops the repair loop. Accepted repairs link to the commit and reviewer evidence, generating proposed lessons for owner approval in `.autodev/lessons.md` and focused tests in the regression registry. No agent can automatically change protected memory or grant permissions.
+- Reports distinguish selected/skipped/reused gates, scopes, logs, acceptance claims and unresolved incidents. No new package dependencies, providers or deployment actions are introduced.
+
+Existing version-1 project configuration remains compatible. In-flight run state from v0.2 is not resumable under v0.3; retain its report and candidate branch, inspect it and start a fresh run from a validated commit.
+
 ## Project memory and configuration
 
 | File | Purpose |
@@ -124,7 +156,7 @@ For continuous progress within a goal, all planned tasks run automatically. New 
 
 Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. The economy mode lowers existing caps; balanced and thorough modes keep the configured limits (you choose the models). A user-entered token cap is never allowed to exceed the project's configured ceiling.
 
-The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.2; provider subscriptions and pricing differ.
+The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. A hard USD cap is not available in v0.3; provider subscriptions and pricing differ.
 
 Task gates should be fast; final gates should cover the complete project. Keep focused checks near changed behaviors. Do not configure watch-mode commands as gates. Existing scripts execute only after starting a run, and are assumed trusted.
 
