@@ -7,12 +7,28 @@ export function groupExists(pid) {
   try { process.kill(-pid,0); return true; }
   catch(e) { if(e.code==='ESRCH') return false; throw e; }
 }
-export async function stopGroup(pid) {
-  if (!pid || !groupExists(pid)) return;
+function waitForExit(child, wait) {
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      child.off('exit', onExit);
+      resolve(false);
+    }, wait);
+    function onExit() {
+      clearTimeout(timer);
+      resolve(true);
+    }
+    child.once('exit', onExit);
+  });
+}
+export async function stopGroup(pid, child) {
+  if (!pid || (!child && !groupExists(pid))) return;
   const signal=s=>{try {process.kill(-pid,s);} catch(e){if(e.code!=='ESRCH') throw e;}};
   for (const [sig,wait] of [['SIGTERM',750],['SIGKILL',500]]) {
     signal(sig);
     const until=Date.now()+wait;
+    // Wait for reap before probing. Descendants can keep stdio open past exit.
+    if (child && !await waitForExit(child,wait)) continue;
     while(groupExists(pid) && Date.now()<until) await sleep(25);
     if(!groupExists(pid)) return;
   }

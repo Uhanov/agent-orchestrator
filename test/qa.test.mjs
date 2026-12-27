@@ -5,7 +5,43 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runRuntimeGate, assertRuntimeArtifacts } from '../src/qa.mjs';
 import { validateConfig, DEFAULT_CONFIG } from '../src/project.mjs';
-import { passed } from '../src/process.mjs';
+import { EventEmitter } from 'node:events';
+import { passed, stopGroup } from '../src/process.mjs';
+
+test('cleanup waits for fast leader exit before probing and still checks descendants', async t=>{
+  const child=Object.assign(new EventEmitter(),{pid:12345,exitCode:null,signalCode:null});
+  const signals=[];
+  const denied=Object.assign(new Error('permission denied'),{code:'EPERM'});
+  t.mock.method(process,'kill',(pid,signal)=>{
+    assert.equal(pid,-child.pid);
+    signals.push(signal);
+    if(signal==='SIGTERM') {
+      queueMicrotask(()=>{
+        child.signalCode='SIGTERM';
+        child.emit('exit',null,'SIGTERM');
+      });
+    } else if(signal===0) {
+      assert.equal(child.signalCode,'SIGTERM','probed before reap');
+      throw denied;
+    }
+    return true;
+  });
+  await assert.rejects(stopGroup(child.pid,child),error=>error===denied);
+  assert.deepEqual(signals,['SIGTERM',0]);
+});
+
+test('cleanup escalates when a descendant survives the reaped leader', async t=>{
+  const child={pid:12345,exitCode:0,signalCode:null};
+  const signals=[];
+  t.mock.method(process,'kill',(pid,signal)=>{
+    assert.equal(pid,-child.pid);
+    if(signal!==0) signals.push(signal);
+    else if(signals.includes('SIGKILL')) throw Object.assign(new Error('gone'),{code:'ESRCH'});
+    return true;
+  });
+  await stopGroup(child.pid,child);
+  assert.deepEqual(signals,['SIGTERM','SIGKILL']);
+});
 const root=await mkdtemp(join(tmpdir(),'autodev-qa-'));
 test.after(()=>rm(root,{recursive:true,force:true}));
 const start=[process.execPath,'-e',"require('http').createServer((req,res)=>{res.end('healthy')}).listen(Number(process.env.PORT),process.env.HOST)"];

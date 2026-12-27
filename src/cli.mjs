@@ -7,10 +7,12 @@ import { startRun, resumeRun } from './engine.mjs';
 import { interactiveRequest } from './preferences.mjs';
 import { planRelease, releaseMarkdown } from './release.mjs';
 import { renderReport } from './report.mjs';
+import { diagnoseProject, formatDoctorReport } from './doctor.mjs';
 
 const usage = `Autodev — bounded local autonomous development
 
   autodev init [--preset auto|generic]
+  autodev doctor
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
   autodev run [--goal "Outcome"]
@@ -44,6 +46,10 @@ try {
       const files = await initProject(values.project, values.preset);
       console.log(files.length ? 'Created:\n' + files.join('\n') : 'Configuration already exists; no files overwritten.');
       console.log('Review/edit detected setup and check commands, then commit configuration before running.');
+    } else if (cmd === 'doctor') {
+      const diagnosis = await diagnoseProject(values.project);
+      console.log(formatDoctorReport(diagnosis));
+      process.exitCode = diagnosis.exitCode;
     } else if (cmd === 'release-plan') {
       console.log(releaseMarkdown(await planRelease(await projectRoot(values.project), {current:values.current, from:values.from})));
     } else {

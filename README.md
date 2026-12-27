@@ -48,6 +48,7 @@ Alternatively, from a standalone cloned orchestrator directory run `npm link` to
 ### Noninteractive CLI commands
 
 ```sh
+autodev doctor
 autodev run --goal "Find and fix reproducible settings synchronization regressions"
 autodev run
 autodev status
@@ -57,6 +58,8 @@ autodev release-plan
 ```
 
 Use `--project /path/to/target` from anywhere. Without an explicit goal, the highest-priority not-yet-started approved backlog item is chosen. One run handles one goal and a bounded sequence of tasks. It does not merge or push.
+
+`autodev doctor` is a read-only local preflight from the target Git project. It reports whether `.autodev/config.json` exists and passes the current validation, whether mandatory final checks are configured, and whether the selected provider command is present at its configured path or on `PATH`. It does not run setup, project checks, provider commands, or model requests. It does not determine provider authorization or available models. Exit code `0` means ready; `1` means configuration or provider readiness needs attention; `2` means the target project or config could not be inspected.
 
 ## Supervised development
 
