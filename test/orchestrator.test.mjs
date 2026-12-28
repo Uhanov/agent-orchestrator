@@ -432,3 +432,10 @@ test('adaptive JSON CLI adapter receives owner-selected model and reviewer schem
   assert.ok(req.schema.required.includes('advisories'));
   assert.equal(req.sandbox,'read-only');
 });
+
+test('provider explicitly selects candidate workspace and role sandbox', async () => {
+  const project = await setup('workspace-access');
+  const state = await startRun(project, 'Fix feature');
+  assert.equal(state.status, 'ready', state.question);
+  assert.equal(await readFile(join(state.worktree, 'feature.txt'), 'utf8'), 'ok');
+});

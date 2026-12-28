@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execute, passed } from './process.mjs';
 import { DOMAINS, SCOPES } from './quality.mjs';
@@ -90,11 +90,17 @@ export async function callCodex({ role, config, cwd, directory, prompt, timeoutM
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const responsePath = join(directory, 'response.json'), schemaPath = join(directory, 'schema.json');
   await writeFile(schemaPath, JSON.stringify(responseSchema(role,resourceReview)), { mode: 0o600 });
-  const args = [...config.codex.command, 'exec', '--ephemeral', '--json', '--color', 'never', '-c', 'approval_policy="never"', '--sandbox', role === 'developer' ? 'workspace-write' : 'read-only', '--output-schema', schemaPath, '--output-last-message', responsePath];
+  const workspace = resolve(cwd);
+  const sandbox = role === 'developer' ? 'workspace-write' : 'read-only';
+  const args = [...config.codex.command, 'exec', '--ephemeral', '--json', '--color', 'never', '-c', 'approval_policy="never"', '--sandbox', sandbox, '--cd', workspace, '--output-schema', schemaPath, '--output-last-message', responsePath];
   const model = modelFor(config,role);
   if (model) args.push('--model', model);
-  args.push('--', prompt);
-  const result = await execute(args, { cwd, timeoutMs, log: join(directory, 'events.json'), ensureGroupExit });
+  const accessInstructions = role === 'developer'
+    ? 'Read source files and edit only the authorized task scope. An absent optional paths list permits scoped implementation under the project rules.'
+    : 'Read source files using shell tools. Planning and review require no file writes; the orchestrator executes configured gates and creates commits after implementation.';
+  args.push('--', `Workspace: ${workspace}\nRole: ${role}. Sandbox: ${sandbox}. ${accessInstructions} Before reporting unavailable workspace access, attempt a read-only command such as pwd and git status --short, and report the actual failure.\n\n${prompt}`);
+  await writeFile(join(directory, 'invocation.json'), JSON.stringify({ role, cwd: workspace, sandbox, command: config.codex.command[0] }, null, 2), { mode: 0o600 });
+  const result = await execute(args, { cwd: workspace, timeoutMs, log: join(directory, 'events.json'), ensureGroupExit });
   const usage = usageFor(result.stdout);
   const details = config.resources ? {usageDetails:usageDetails(result.stdout)} : {};
   if (!passed(result)) return { ...details, usage, error: 'Agent process failed, timed out or exceeded output limit; inspect local event log.' };
