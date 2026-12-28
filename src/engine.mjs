@@ -1,3 +1,5 @@
+import { event, safeText } from './presentation.mjs';
+import { modelFor } from './providers.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
 import { mkdir, stat } from 'node:fs/promises';
 import { recoverableProviderPause } from './providerPause.mjs';
@@ -47,8 +49,32 @@ async function assertSnapshot(state, tree) {
   assert(!unstaged && !untracked && await git(state.worktree, 'write-tree') === tree, 'Worktree changed during checks or review; refusing to accept stale evidence.');
 }
 
-function session(project, state) {
-  const directory = runDir(project, state.id), save = () => atomicJson(join(directory, 'state.json'), state);
+function session(project, state, onEvent) {
+  const directory = runDir(project, state.id);
+  let previousPhase, started = false;
+  const activeCalls = new Map();
+  const emit = (type, data = {}) => {
+    if (!onEvent) return;
+    try {
+      const receipt=event(project,state,type,data);
+      if(type.startsWith('verification.') && data.profile) receipt.state.profile=data.profile;
+      for(const call of activeCalls.values()) {
+        const index=receipt.state.agents.findIndex(a=>a.call===call.call);
+        if(index<0) receipt.state.agents.push(call);
+        else if(receipt.state.agents[index].status==='Running') receipt.state.agents[index]=call;
+      }
+      onEvent(receipt);
+    } catch { /* Presentation consumers cannot change acceptance. */ }
+  };
+  const save = async () => {
+    await atomicJson(join(directory, 'state.json'), state);
+    if (!started) return;
+    if (previousPhase !== state.phase) {
+      if (previousPhase) emit('phase.completed',{phase:previousPhase.startsWith('task:')?'task':previousPhase});
+      previousPhase = state.phase;
+      if (state.status === 'running') emit('phase.started',{phase:state.phase.startsWith('task:')?'task':state.phase,...(state.phase.startsWith('task:')?{task:state.taskIndex+1,title:safeText(state.tasks[state.taskIndex]?.title)}:{})});
+    }
+  };
   const remaining = () => new Date(state.deadlineAt).getTime() - Date.now();
   const resources=resourceConfig(state.config.resources);
   function budget() {
@@ -81,10 +107,21 @@ function session(project, state) {
     prompt += '\nVerification is controlled by the orchestrator. Do not execute any project verification commands yourself. The orchestrator runs only the owner-configured gates permitted by the selected profile. Maximum profile: '+policy.maxProfile+'.';
     if (compact) prompt += '\nCompact task mode: read only files directly relevant to the acceptance criteria. Start with named paths and narrow searches; read line ranges, not whole files. Avoid repository-wide exploration, history, reports and unrelated documentation. Planner: return a short implementation plan, affected paths, acceptance and risks; no architecture audit. Developer: use the current task; reviewer: inspect the scoped diff and gate evidence. Stop exploring once enough evidence exists.';
     const started=Date.now();
-    const res=await callProvider({role,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
+    const model=modelFor(config,role) ?? null;
+    activeCalls.set(n,{call:n,role,model:model===null?null:safeText(model),status:'Running',tokens:null});
+    emit('agent.started',{call:n,role,status:'Running',model:model===null?null:safeText(model)});
+    let res;
+    try {
+      res=await callProvider({role,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
       prompt,resourceReview:!!telemetry,ensureGroupExit:cwd!==state.worktree,timeoutMs:Math.min(remaining(),state.config.limits.commandTimeoutSeconds*1000)});
+    } catch(error) {
+      activeCalls.delete(n);
+      emit('agent.failed',{call:n,role,status:'Failed',outcome:'uncertain'});
+      throw error;
+    }
     const charged = budgetTokens(res.usage,res.usageDetails,config.tokenBudget);
-    res.accounting = {n,role,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
+    const outcome = res.error || !res.usage.known ? 'Failed' : res.value?.status==='blocked'||res.value?.verdict==='blocked'||res.value?.action==='blocked' ? 'Blocked' : 'Completed';
+    res.accounting = {n,role,...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
     if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:charged,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
     return res;
   }
@@ -93,7 +130,13 @@ function session(project, state) {
     state.reportedTokens += res.usage.tokens;
     (state.agentUsage ??= []).push(res.accounting);
     if (!res.usage.known) state.unknownUsageCalls++;
-    if(res.telemetry) recordCall(state.resources,resources,res.telemetry);
+    if(res.telemetry) recordCall(state.resources,resources,res.telemetry,{warn:!onEvent});
+  }
+  function agentReceipt(res) {
+    const {n,role,outcome,model,verdict}=res.accounting;
+    activeCalls.delete(n);
+    emit(outcome==='Failed'?'agent.failed':'agent.completed',{call:n,role,status:outcome,model,...(verdict?{verdict}:{})});
+    emit('budget.updated',{});
   }
   function checkCandidate(index,tree) {
     if(state.resources && repeatedCandidate(state.resources,index,tree)) {
@@ -111,6 +154,7 @@ function session(project, state) {
     state.inFlight = null;
     meter(res);
     await save();
+    agentReceipt(res);
     assert(!res.error, res.error);
     assert(res.usage.known, 'Agent usage was missing; stopped to avoid unmetered continuation.');
     budget();
@@ -122,34 +166,42 @@ function session(project, state) {
     assert(await git(project.root,'rev-parse','HEAD') === state.base && await clean(project.root), 'Original project context changed during run; start a new run.');
     return getContext(project.root, [...state.config.contextFiles, ...files], {compact:state.config.verification?.mode === 'targeted'});
   }
-  async function commands(kind, list, tree, workspace = state) {
+  async function commands(kind, list, tree, workspace = state, verification) {
+    emit('verification.started',{stage:kind,count:list.length,...(verification?{profile:verification.selectedProfile}:{})});
     const results = [];
-    for (const gate of list) {
-      budget();
-      const {argv,id,scope} = Array.isArray(gate) ? {argv:gate} : gate;
-      const key = JSON.stringify([tree,id,argv,scope]);
-      if (kind === 'task' && gate.cache && state.gateCache[key]) {
-        await assertSnapshot(workspace, tree);
-        results.push({...state.gateCache[key], reused:true});
-        continue;
+    try {
+      for (const gate of list) {
+        budget();
+        const {argv,id,scope} = Array.isArray(gate) ? {argv:gate} : gate;
+        const key = JSON.stringify([tree,id,argv,scope]);
+        if (kind === 'task' && gate.cache && state.gateCache[key]) {
+          await assertSnapshot(workspace, tree);
+          results.push({...state.gateCache[key], reused:true});
+          continue;
+        }
+        const seq = ++state.commandCount;
+        state.inFlight = kind;
+        await save();
+        const timeoutMs = Math.min(remaining(), state.config.limits.commandTimeoutSeconds * 1000);
+        const logName = String(seq).padStart(3,'0') + '-check-' + kind;
+        const result = gate.runtime
+          ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
+          : await execute(argv,{cwd:workspace.worktree,timeoutMs,log:join(directory,'logs',logName+'.json')});
+        if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
+        state.inFlight = null;
+        await save();
+        if (tree) await assertSnapshot(workspace, tree);
+        results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
+        if (kind === 'task' && gate.cache && passed(result)) state.gateCache[key] = results.at(-1);
+        await save();
+        if (!passed(result) && kind!=='baseline') break;
       }
-      const seq = ++state.commandCount;
-      state.inFlight = kind;
-      await save();
-      const timeoutMs = Math.min(remaining(), state.config.limits.commandTimeoutSeconds * 1000);
-      const logName = String(seq).padStart(3,'0') + '-check-' + kind;
-      const result = gate.runtime
-        ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
-        : await execute(argv,{cwd:workspace.worktree,timeoutMs,log:join(directory,'logs',logName+'.json')});
-      if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
-      state.inFlight = null;
-      await save();
-      if (tree) await assertSnapshot(workspace, tree);
-      results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
-      if (kind === 'task' && gate.cache && passed(result)) state.gateCache[key] = results.at(-1);
-      await save();
-      if (!passed(result) && kind!=='baseline') break;
+    } catch(error) {
+      emit('verification.completed',{stage:kind,status:'Failed',executed:results.filter(r=>!r.reused).length,planned:list.length,outcome:'incomplete'});
+      throw error;
     }
+    emit('verification.completed',{stage:kind,status:!list.length?'Skipped':results.every(r=>r.passed)?'Completed':'Failed',executed:results.filter(r=>!r.reused).length,planned:list.length,checks:results.map(r=>({id:safeText(r.id),status:r.passed?'Completed':'Failed',reused:!!r.reused})),...(verification?{profile:verification.selectedProfile}:{})});
+    for(const result of results) for(const artifact of result.runtime?.artifacts || []) emit('artifact.created',{path:safeText(artifact.path),sha256:artifact.sha256});
     return results;
   }
   async function incident(kind,message,tree,domains,checks = []) {
@@ -175,7 +227,10 @@ function session(project, state) {
       i.resolutionEvidence = review.evidence;
     }
   }
-  function recordGates(stage, tree, domains, skipped, checks, verification, skippedReasons = {}) {
+  function recordGates(stage, tree, domains, skipped, checks, verification, skippedReasons = {}, planned = []) {
+    const notRun=planned.filter(g=>!checks.some(c=>c.id===g.id)).map(g=>g.id);
+    skipped=[...skipped,...notRun];
+    skippedReasons={...skippedReasons,...Object.fromEntries(notRun.map(id=>[id,'Not reached after an earlier gate failed.']))};
     state.gateHistory.push({stage,tree,domains,skipped,skippedReasons,checks,...(verification ? {verification} : {})});
     if (verification) state.verification.decisions.push({stage,tree,requiredProfile:verification.requiredProfile,selectedProfile:verification.selectedProfile,maxProfile:verification.maxProfile,risk:verification.risk,reasons:verification.reasons,constraints:verification.constraints,ran:checks.map(c=>c.id),skipped});
   }
@@ -246,6 +301,7 @@ function session(project, state) {
       }
       if(!uncertain) state.inFlight=null;
       await save();
+      for(const outcome of settled) if(outcome.status==='fulfilled') agentReceipt(outcome.value);
       assert(!error,error);
       budget();
       // No worker output is trusted or accepted until all proposals have been inspected.
@@ -305,14 +361,16 @@ function session(project, state) {
       const wave=activeWave(), worker=wave?.workers.find(w=>w.index===state.taskIndex);
       state.phase = 'task:' + current.title;
       await save();
-      console.log('Task:', current.title);
+      if(!onEvent) console.log('Task:', current.title);
       while (true) {
         const resumeReview = state.resumeReview?.stage === 'task' ? state.resumeReview : null;
         if (!resumeReview) {
           assert(state.attempt < state.config.limits.maxAttemptsPerTask, 'Repair limit reached for task: ' + current.title);
           await assertAllowed(state);
           state.attempt++;
+          if(state.attempt>1 && state.retryCount!==undefined) state.retryCount++;
           await save();
+          if(state.attempt>1) emit('retry.scheduled',{attempt:state.attempt,task:state.taskIndex+1});
           const declared = classify(current.domains, await changedPaths(state.worktree));
           if(worker?.status==='prepared' && state.attempt===1) await integrateWorker(worker);
           else {
@@ -334,8 +392,8 @@ function session(project, state) {
         const selection = selectGates(state.config,'task',paths,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0});
         const {gates,skipped} = selection;
         if (resumeReview) assert(resumeReview.tree === tree, 'Saved review tree changed.');
-        const checks = resumeReview ? state.gateHistory.at(-1).checks : await commands('task', gates, tree);
-        if (!resumeReview) recordGates('task',tree,domains,skipped,checks,verification,selection.skippedReasons);
+        const checks = resumeReview ? state.gateHistory.at(-1).checks : await commands('task', gates, tree,state,verification);
+        if (!resumeReview) recordGates('task',tree,domains,skipped,checks,verification,selection.skippedReasons,gates);
         delete state.resumeReview;
         await assertSnapshot(state, tree);
         if (checks.some(r => !r.passed)) {
@@ -369,6 +427,7 @@ function session(project, state) {
         }
         if(state.resources) recordAdvisories(state.resources,state.taskIndex,tree,review);
         resolveIncidents(state.expectedHead,review);
+        state.presentationFiles=[...new Set([...(state.presentationFiles || []),...paths])];
         state.completed.push({ domains, tree, title: current.title, commit: state.expectedHead, evidence: review.evidence, noChanges: !paths.length });
         if(worker) {
           worker.status='accepted';worker.acceptedCommit=state.expectedHead;
@@ -390,6 +449,7 @@ function session(project, state) {
     await assertBranch(state);
     assert(await clean(state.worktree), 'Final gate requires a clean candidate.');
     const baseDiff = await changedPaths(state.worktree, state.base);
+    state.presentationFiles=baseDiff;
     assert(!protectedChanges(baseDiff, state.config).length, 'Final branch contains protected changes.');
     const tree = await git(state.worktree, 'write-tree');
     checkCandidate(null,tree);
@@ -399,8 +459,8 @@ function session(project, state) {
     const {gates,skipped} = selection;
     const resumeReview = state.resumeReview?.stage === 'final' ? state.resumeReview : null;
     if (resumeReview) assert(resumeReview.tree === tree, 'Saved final review tree changed.');
-    const checks = resumeReview ? state.gateHistory.at(-1).checks : await commands('final', gates, tree);
-    if (!resumeReview) recordGates('final',tree,domains,skipped,checks,verification,selection.skippedReasons);
+    const checks = resumeReview ? state.gateHistory.at(-1).checks : await commands('final', gates, tree,state,verification);
+    if (!resumeReview) recordGates('final',tree,domains,skipped,checks,verification,selection.skippedReasons,gates);
     delete state.resumeReview;
     await assertSnapshot(state, tree);
     if (checks.some(r => !r.passed)) { const message='Final check failed: ' + failEvidence(checks); await incident('final-check',message,tree,domains,checks); return message; }
@@ -440,7 +500,7 @@ function session(project, state) {
     const profileAware=verification.policy!=='legacy-mandatory'||verification.constraints.length>0;
     const gates=allRuntime.filter(g=>!profileAware||profileIncludes(g.profile,verification.selectedProfile));
     const skipped=allRuntime.filter(g=>!gates.includes(g)).map(g=>g.id);
-    const checks=await commands('baseline',gates,tree);
+    const checks=await commands('baseline',gates,tree,state,verification);
     await assertSnapshot(state,tree);
     recordGates('baseline',tree,domains,skipped,checks,verification,Object.fromEntries(skipped.map(id=>[id,`Requires full or higher-profile verification; selected profile is ${verification.selectedProfile}.`])));
     state.qaBaselineDone=true;
@@ -494,7 +554,12 @@ function session(project, state) {
     try {
       state.status = 'running';
       state.question = null;
+      delete state.blockedAt;
       await save();
+      started=true;
+      emit('run.started',{});
+      previousPhase=state.phase;
+      emit('phase.started',{phase:state.phase.startsWith('task:')?'task':state.phase});
       await assertBranch(state);
       const policy = verificationDecision([],classify(state.goal.domains || []));
       state.verification.constraints = policy.constraints;
@@ -536,23 +601,29 @@ function session(project, state) {
         assert(state.tasks.length < state.config.limits.maxTasks, failure + '\nTask budget exhausted.');
         state.tasks.push({ title: 'Repair final acceptance failure ' + (state.tasks.length + 1), description: failure, kind: 'fix', domains: classify(state.tasks.flatMap(t => t.domains)), goalCriteria:[], acceptance: [{description:'Resolve the reported failure without weakening checks or changing unrelated behavior.',scope:'inspection'}] });
         state.feedback = failure;
+        if(state.retryCount!==undefined) state.retryCount++;
         await save();
+        emit('retry.scheduled',{stage:'final'});
       }
       state.status = 'ready';
       state.phase = 'complete';
       state.completedAt = now();
       await save();
+      emit('run.completed',{});
     } catch (error) {
       state.status = 'blocked';
       state.question = error instanceof Error ? error.message : String(error);
+      state.blockedAt=now();
       await save();
+      emit('approval.required',{reason:state.inFlight?'uncertain-operation':'inspect-private-report'});
+      emit('run.blocked',{});
     }
     return state;
   }
   return { run, save };
 }
 
-export async function startRun(project, explicitGoal, preferences = {}, {supervise = false} = {}) {
+export async function startRun(project, explicitGoal, preferences = {}, {supervise = false, onEvent} = {}) {
   const release = await acquireLock(project);
   try {
     assert(await clean(project.root), 'Project must have a clean committed working tree. Commit config and changes first.');
@@ -574,18 +645,18 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
     const state = {
       version: 2, id, goal, config, context, base, expectedHead: base, worktree, branch,
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
-      status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
+      retryCount:0, presentationFiles:[], status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
     state.verification={constraints:parseVerificationConstraints([goal.title,...goal.acceptance].join('\n')).constraints,decisions:[]};
     if(config.resources) state.resources=createResourceState(await listRuns(project),resourceConfig(config.resources));
     if (config.parallel) state.parallel={waves:[],activeWave:null,disabled:false};
     if (supervise) state.supervision = {limits:supervisionConfig(config.supervision),discoveryDone:false,findings:[],decisions:[],replans:0,pending:false};
-    const s = session(project, state);
+    const s = session(project, state, onEvent);
     await s.save();
     return await s.run();
   } finally { await release(); }
 }
-export async function resumeRun(project, id, answer) {
+export async function resumeRun(project, id, answer, {onEvent} = {}) {
   const release = await acquireLock(project);
   try {
     const state = await readJson(join(runDir(project, id), 'state.json'));
@@ -639,7 +710,7 @@ export async function resumeRun(project, id, answer) {
       state.parallel.activeWave=null;
       state.parallel.disabled=true;
     }
-    const s = session(project, state);
+    const s = session(project, state, onEvent);
     state.feedback = [state.feedback, state.question, 'Owner guidance: ' + answer].filter(Boolean).join('\n');
     // Never reset cumulative call/token/time/attempt limits silently.
     await s.save();

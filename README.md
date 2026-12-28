@@ -388,3 +388,28 @@ Targeted planning uses compact context: required project guidance and regression
 ### Resume after provider admission limits
 
 After the provider becomes available, use `autodev resume RUN_ID --answer "Provider access restored; continue the approved goal"`. A sequential Codex admission denial is recoverable only when the saved terminal event log proves the turn was rejected before output or tool activity. The original plan, base, configuration, worktree and any saved review evidence must match. Completed stages and accumulated token/call counts are preserved; only an unused developer attempt is restored. The deadline excludes the confirmed provider wait. Partial turns, ambiguous usage, changed configuration or uncertain parallel work remain blocked. No automatic provider retry is scheduled.
+
+## Agent Orchestrator Presentation Layer
+
+For AI coding chats, use the built-in branded Markdown presentation automatically as described in [AI_BOOTSTRAP](docs/AI_BOOTSTRAP.md).
+
+```sh
+autodev run --goal "Fix feature" --format chat
+autodev status --format terminal
+autodev report RUN_ID --format chat
+autodev resume RUN_ID --answer "Owner guidance" --format jsonl
+```
+
+The optional `--format` flag supports run, supervise, resume, status and report. Existing commands without the flag keep their previous output and exit codes.
+
+- **chat** — compact Markdown activity and final report.
+- **terminal** — plain text, with ANSI activity labels only on a TTY (honors NO_COLOR).
+- **json** — one JSON array of events printed at command completion.
+- **jsonl** — one versioned JSON event per line as execution progresses.
+- **quiet** — launch, retry, owner action and final report.
+
+Event envelope v1 contains `version`, `type`, `at` (UTC ISO timestamp), `runId`, `state` (when available) and `data`. Event types include run.started/completed/blocked/failed/snapshot, phase.started/completed, agent.started/completed/failed, verification.started/completed, budget.updated, retry.scheduled, approval.required and artifact.created. An agent completion describes the provider call, not independent task acceptance. Run completion requires the existing final gate and review. Command failures before a run exists have a null run ID. Events are emitted locally, not persisted as a second state store; status/report project the existing state. Older states may lack model, retry, outcome, duration or file information; unknown values are explicit. Interrupted processes may leave an incomplete stream; inspect state and the existing uncertain-operation marker before attempting resume. No new cancellation protocol is introduced.
+
+Progress reports accepted tasks against the current plan; the plan may expand. Token consumption is provider-reported and budget charges follow the configured weighting. The elapsed time includes owner pauses. Model labels identify the configured request, since providers may not report the effective model. Repair retries count task reattempts and appended final repair tasks. Remaining budget is unknown when usage is incomplete. Status and report show the last saved run state, which may be stale after an abrupt process termination. File lists are recorded candidate paths until the final diff is verified; blocked runs may retain unaccepted changes in candidate or worker worktrees. Events omit raw prompts, provider output, command arguments, configuration, owner guidance and diagnostic text. Project/goal names, model IDs, gate IDs and artifact paths are local metadata with common credential/control-character redaction; arbitrary secrets embedded in names or goal text cannot be reliably detected, so keep streams local and avoid embedding secrets in those fields. The original detailed report contains private diagnostics and evidence.
+
+Coding clients differ in whether they stream tool output, render Markdown or buffer until exit. The CLI has no dependency on client-specific rendering APIs; buffered clients can display the compact report after completion and query status when supported. Dashboard, MCP and the VS Code extension are future integrations.

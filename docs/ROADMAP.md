@@ -90,3 +90,16 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Opt-in PR workflow with external CI requirements and owner-defined merge policy.
 - Verified version and changelog generation, reviewed release notes, migration and rollback checks.
 - Package distribution, container deployment and multi-project orchestration with explicit permission boundaries.
+
+## Presentation Layer (implemented)
+
+- Version 1 execution event envelope with run ID, timestamp, state projection and event-specific data; explicit Chat, Terminal, JSON, JSONL and Quiet modes.
+- Coding-chat onboarding and compact local candidate report; existing CLI defaults and acceptance state remain authoritative.
+
+## Future — VS Code Extension
+
+- Dedicated Agent Orchestrator panel, visual agent graph and live activity stream.
+- Task management, candidate diff viewer, Browser QA receipts and screenshot viewer.
+- Token and budget monitoring, pause, stop and resume controls, run history.
+- Integration with existing AI coding workflows through the versioned Presentation Layer event contract and authorized core commands. The extension must not duplicate scheduling, budget, verification or acceptance logic.
+- Dashboard, MCP and extension implementation remain future work.

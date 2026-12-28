@@ -1,0 +1,110 @@
+import { basename } from 'node:path';
+
+export const formats = ['chat', 'terminal', 'json', 'jsonl', 'quiet'];
+// Free text is local user/project metadata. Never include prompts, command arguments,
+// provider output, context, environment, owner answers or raw error messages.
+export function safeText(value) {
+  return String(value ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
+    .replace(/\b(?:https?:\/\/)[^\s]+/gi, '[URL]')
+    .replace(/\b(?:bearer\s+|(?:[\w-]*(?:token|secret|password|api[_-]?key|credential)[\w-]*)\s*[:=]\s*)[^\s,;]+/gi, '[redacted]')
+    .replace(/\b(?:sk-[\w-]+|gh[pousr]_[\w]+|github_pat_[\w]+|AKIA[A-Z0-9]{16})\b/g, '[redacted]').slice(0, 500);
+}
+const md = value => safeText(value).replace(/[\\`*_{}\[\]<>#|!]/g, '\\$&');
+const status = s => ({ready:'Completed',running:'Running',blocked:'Blocked',failed:'Failed'})[s] || 'Unknown';
+const phase = s => s?.startsWith('task:') ? 'task' : s;
+export function blockerCategory(message) {
+  const text=String(message || '');
+  if(/Browser preflight blocked/i.test(text)) return 'Browser preflight requires an approved desktop/mobile gate';
+  if(/clean committed working tree/i.test(text)) return 'Project working tree must be clean and committed';
+  if(/holds the project lock/i.test(text)) return 'Project already locked by another run';
+  if(/No new approved backlog goal/i.test(text)) return 'No eligible approved backlog goal';
+  if(/Resume requires explicit owner guidance/i.test(text)) return 'Resume requires explicit owner guidance';
+  if(/unknown|uncertain|usage was missing|usage missing/i.test(text)) return 'Uncertain outcome or usage';
+  if(/budget|limit reached|resource stop|anti-loop/i.test(text)) return 'Budget or retry limit';
+  if(/protected|branch changed|HEAD changed|worktree changed/i.test(text)) return 'Candidate integrity';
+  if(/verification|check failed|setup failed|review failed|repeated failure/i.test(text)) return 'Verification or review';
+  return 'Owner guidance or execution failure';
+}
+export function snapshot(project, s, at = new Date().toISOString()) {
+  const usage = s.agentUsage || [];
+  const calls = usage.map(c => {
+    const model=c.model ?? s.resources?.calls.find(r=>r.n===c.n)?.model;
+    return {call:c.n,role:c.role,model:model==null?null:safeText(model),
+      status:c.outcome || (c.admissionDenied ? 'Failed' : 'Unknown'),...(c.verdict?{verdict:c.verdict}:{}),tokens:c.known ? c.reportedTokens : null};
+  });
+  if(s.status==='running') {
+    for(const w of s.parallel?.waves.flatMap(w=>w.workers) || []) {
+      if(w.status==='running' && !calls.some(c=>c.call===w.agentCall)) calls.push({call:w.agentCall,role:'developer',model:null,status:'Running',tokens:null});
+    }
+    if(['planner','parallelPlanner','developer','reviewer','discovery','supervisor'].includes(s.inFlight) && !calls.some(c=>c.call===s.agentCalls)) calls.push({call:s.agentCalls,role:s.inFlight,model:null,status:'Running',tokens:null});
+  }
+  const end = s.status === 'ready' ? s.completedAt : s.status === 'blocked' ? s.blockedAt : at;
+  const elapsedMs = end && s.createdAt ? Date.parse(end)-Date.parse(s.createdAt) : null;
+  return {runId:s.id,project:safeText(basename(project.root)), goal:safeText(s.goal.title), status:status(s.status), phase:phase(s.phase),
+    progress:{completed:s.completed.length,total:s.tasks.length || null}, profile:s.verification?.decisions?.at(-1)?.selectedProfile ?? null,
+    tasks:s.tasks.map((t,i)=>({title:safeText(t.title),status:i<s.completed.length?'Completed':i===s.taskIndex&&s.phase==='task:'+t.title?status(s.status):'Pending'})),
+    elapsedMs:Number.isFinite(elapsedMs) ? elapsedMs : null, agentCalls:s.agentCalls, agents:calls,
+    reportedTokens:s.reportedTokens,unknownUsageCalls:s.unknownUsageCalls,budgetTokens:s.budgetTokens ?? s.reportedTokens,
+    tokenLimit:s.config.limits.maxReportedTokens,remainingBudget:s.unknownUsageCalls?null:Math.max(0,s.config.limits.maxReportedTokens-(s.budgetTokens??s.reportedTokens)),retries:s.retryCount ?? null, branch:safeText(s.branch),base:s.base,candidate:s.expectedHead,
+    commits:[...new Set(s.completed.filter(c=>!c.noChanges).map(c=>c.commit))],
+    files:s.presentationFiles?.map(safeText) ?? null,filesScope:s.status==='ready'?'final-diff':'last-recorded-candidate-paths',
+    resourceAlerts:s.resources?.alerts.map(a=>({kind:safeText(a.kind),call:a.call})) ?? [],
+    resourceStopped:!!s.resources?.stop,
+    incidents:(s.incidents || []).map(i=>({kind:safeText(i.kind),resolved:!!i.resolvedBy})),
+    checks:(s.gateHistory || []).map(h=>({stage:h.stage,checks:h.checks.map(c=>({id:safeText(c.id),status:c.passed?'Completed':'Failed',reused:!!c.reused,
+      browser:c.runtime?.browser ? {tool:safeText(c.runtime.browser.tool),visualReview:safeText(c.runtime.browser.visualReview),errors:c.runtime.browser.errors?.length,overflows:c.runtime.browser.overflows?.length,projects:c.runtime.browser.projects?.map(safeText),viewports:c.runtime.browser.viewports?.map(v=>safeText(typeof v==='string'?v:v.name+' '+v.width+'x'+v.height))} : undefined,
+      artifacts:c.runtime?.artifacts?.map(a=>({path:safeText(a.path),sha256:a.sha256}))})),skipped:h.skipped.map(safeText)})),
+    ownerAction:s.status==='blocked',uncertain:s.status==='blocked'&&!!s.inFlight,blocker:s.status==='blocked'?blockerCategory(s.question):null};
+}
+export function event(project, s, type, data = {}, at = new Date().toISOString()) {
+  return {version:1,type,at,runId:s?.id ?? null,...(s?{state:snapshot(project,s,at)}:{}),data};
+}
+export function renderSummary(s, markdown = true) {
+  const text = markdown ? md : safeText;
+  const lines = [markdown?'## Agent Orchestrator':'Agent Orchestrator', `${s.status} · ${text(s.project)} · ${text(s.goal)}`, `Phase: ${s.phase} | Tasks: ${s.progress.completed}/${s.progress.total ?? '?'} | Profile: ${s.profile ?? 'pending'}`,
+    `Calls: ${s.agentCalls} | Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls}) | Budget charged: ${s.budgetTokens}/${s.tokenLimit} | Remaining: ${s.remainingBudget ?? 'unknown'} | Retries: ${s.retries ?? 'unknown'}`];
+  if(s.elapsedMs!==null) lines.push(`Elapsed: ${(s.elapsedMs/1000).toFixed(1)} s`);
+  for(const t of s.tasks) lines.push(`- ${t.status} · ${text(t.title)}`);
+  for(const a of s.agents) lines.push(`- #${a.call} ${a.role} · ${a.status} · ${a.model?'requested model '+text(a.model):'model unknown'} · ${a.tokens ?? 'unknown'} tokens${a.verdict?' · review '+text(a.verdict):''}`);
+  lines.push(`Run: ${text(s.runId)}`,`Branch: ${text(s.branch)} | Candidate: ${s.candidate}`, `Commits: ${s.commits.join(', ') || 'none'}`, `${s.filesScope==='final-diff'?'Changed files':'Recorded candidate files'}: ${s.files===null?'unavailable':s.files.map(text).join(', ') || 'none'}`);
+  for(const h of s.checks) {
+    lines.push(`- ${h.stage}: ${h.checks.map(c=>`${text(c.id)} ${c.status}${c.reused?' (reused)':''}`).join(', ') || 'none'}${h.skipped.length?' | Skipped: '+h.skipped.map(text).join(', '):''}`);
+    for(const c of h.checks) {
+      if(c.browser) lines.push(`  - Browser QA: ${text(c.browser.tool)} · visual review ${text(c.browser.visualReview || 'unknown')} · errors ${c.browser.errors ?? 'unknown'} · overflows ${c.browser.overflows ?? 'unknown'}`);
+      if(c.browser?.viewports?.length) lines.push('  - Viewports: '+c.browser.viewports.map(text).join(', '));
+      for(const a of c.artifacts || []) lines.push(markdown?`  - Artifact: [${md(a.path)}](<${encodeURI(a.path).replace(/[<>]/g,c=>encodeURIComponent(c))}>)`:`  - Artifact: ${text(a.path)}`);
+    }
+  }
+  if(s.incidents.length) lines.push('Findings: '+s.incidents.map(i=>text(i.kind)+' ('+(i.resolved?'resolved':'open')+')').join(', '));
+  if(s.resourceAlerts.length) lines.push('Resource alerts: '+s.resourceAlerts.map(a=>text(a.kind)+' (#'+a.call+')').join(', '));
+  if(s.ownerAction) lines.push('Unaccepted changes may remain in the candidate or worker worktrees.');
+  if(s.ownerAction) lines.push('Owner action required. '+s.blocker+'. Inspect the private legacy report for the exact blocker.');
+  if(s.uncertain) lines.push('Previous operation outcome uncertain; inspect local state before resuming.');
+  return lines.join(markdown?'  \n':'\n');
+}
+export function presenter(format, write = console.log, {tty = false} = {}) {
+  const events = [];
+  function emit(e) {
+    if(format==='json') { events.push(e); return; }
+    if(format==='jsonl') { write(JSON.stringify(e)); return; }
+    if(e.type==='run.snapshot' || /^run\.(completed|blocked|failed)$/.test(e.type)) {
+      write(e.state?renderSummary(e.state,format==='chat'):'Agent Orchestrator · Failed · '+safeText(e.data.reason)); return;
+    }
+    if(format==='quiet' && !['run.started','approval.required','retry.scheduled'].includes(e.type)) return;
+    if(e.type==='run.started') { write(`${format==='chat'?'## ':''}Agent Orchestrator\n${safeText(e.state.project)} · ${format==='chat'?md(e.state.goal):safeText(e.state.goal)} · Running`); return; }
+    if(e.type==='verification.completed' && e.data.checks?.length) {
+      write('Verification · '+safeText(e.data.stage)+' · '+e.data.checks.map(c=>safeText(c.id)+' '+c.status).join(', '));
+      return;
+    }
+    if(e.type==='budget.updated') {
+      write(`Budget · ${e.state.budgetTokens}/${e.state.tokenLimit} · reported ${e.state.reportedTokens} tokens · unknown calls ${e.state.unknownUsageCalls}`);
+      if(e.state.resourceAlerts.length) write('Resource alerts: '+e.state.resourceAlerts.map(a=>safeText(a.kind)).join(', '));
+      return;
+    }
+    const detail = Object.entries(e.data).filter(([,v])=>typeof v==='string'||typeof v==='number').map(([k,v])=>`${k}=${format==='chat'?md(v):safeText(v)}`).join(' · ');
+    const label = e.type.replace('.', ' ');
+    write(`${format==='terminal'&&tty&&!process.env.NO_COLOR?'\x1b[36m'+label+'\x1b[0m':label}${detail?' · '+detail:''}`);
+  }
+  return {emit,finish(){if(format==='json') write(JSON.stringify(events,null,2));}};
+}

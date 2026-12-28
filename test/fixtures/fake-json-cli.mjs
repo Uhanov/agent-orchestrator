@@ -1,6 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, realpath } from 'node:fs/promises';
 const request=JSON.parse(await readFile(process.argv[process.argv.indexOf('--request')+1],'utf8'));
-if (request.version!==1 || request.workspace!==process.cwd() || request.sandbox!==(request.role==='developer'?'workspace-write':'read-only')) process.exit(2);
+if (request.version!==1 || (await realpath(request.workspace))!==(await realpath(process.cwd())) || request.sandbox!==(request.role==='developer'?'workspace-write':'read-only')) process.exit(2);
 let value;
 if(request.role==='planner') value={status:'ready',question:'',tasks:[{title:'Fix',description:'Correct feature',kind:'fix',domains:[],goalCriteria:[],acceptance:[{description:'Feature correct',scope:'inspection'}]}]};
 else if(request.role==='developer') {await writeFile('feature.txt','ok');value={status:'implemented',summary:'Fixed',question:''};}

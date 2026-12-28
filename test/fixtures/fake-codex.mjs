@@ -5,6 +5,7 @@ const path = args[args.indexOf('--output-last-message') + 1];
 const prompt = args.at(-1);
 const scenario = JSON.parse(await readFile('scenario.json','utf8')).scenario;
 const props = schema.properties;
+if (scenario === 'cancel') await new Promise(resolve=>setTimeout(resolve,10000));
 if (scenario === 'workspace-access') {
   const expected = props.summary ? 'workspace-write' : 'read-only';
   if (await realpath(args[args.indexOf('--cd') + 1]) !== await realpath(process.cwd())) throw new Error('Wrong explicit workspace');

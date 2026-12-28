@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -280,8 +283,11 @@ test('runtime QA baseline fails on original tree, candidate gates rerun and fina
   const server=[process.execPath,'-e',"require('http').createServer((req,res)=>res.end(require('fs').readFileSync('feature.txt'))).listen(Number(process.env.PORT),process.env.HOST)"];
   const scenario=[process.execPath,'-e',"(async()=>{const text=await (await fetch(process.env.AUTODEV_BASE_URL)).text();require('fs').writeFileSync(require('path').join(process.env.AUTODEV_QA_ARTIFACT_DIR,'response.json'),JSON.stringify({text}));if(text!=='ok')process.exit(1)})()"];
   const p=await setup('qa-feature',c=>({...c,qa:{start:server,readyPath:'/health',readyTimeoutSeconds:3,baseline:true},quality:{gates:[{id:'qa-feature',argv:scenario,stage:'both',scope:'integration',runtime:true,artifacts:['response.json']}]}}));
-  const s=await startRun(p,'Fix feature');
+  const events=[];
+  const s=await startRun(p,'Fix feature',{}, {onEvent:e=>events.push(e)});
   assert.equal(s.status,'ready',s.question);
+  assert.equal(events.filter(e=>e.type==='artifact.created').length,3);
+  assert.ok(events.at(-1).state.checks.some(h=>h.checks.some(c=>c.artifacts?.length)));
   const [before,task,final]=s.gateHistory;
   assert.equal(before.stage,'baseline');assert.equal(before.checks[0].passed,false);
   assert.equal(task.checks.at(-1).passed,true);assert.equal(final.checks.at(-1).passed,true);
@@ -438,4 +444,77 @@ test('provider explicitly selects candidate workspace and role sandbox', async (
   const state = await startRun(project, 'Fix feature');
   assert.equal(state.status, 'ready', state.question);
   assert.equal(await readFile(join(state.worktree, 'feature.txt'), 'utf8'), 'ok');
+});
+
+test('presentation events track accepted state, retries and blocked resume without raw diagnostics', async () => {
+  const p=await setup('repair');
+  const events=[];
+  const s=await startRun(p,'Fix feature',{}, {onEvent:e=>events.push(e)});
+  assert.equal(s.status,'ready',s.question);
+  assert.equal(events[0].type,'run.started');
+  assert.equal(events.at(-1).type,'run.completed');
+  assert.equal(events.at(-1).state.status,'Completed');
+  assert.equal(events.at(-1).state.reportedTokens,s.reportedTokens);
+  assert.equal(events.at(-1).state.retries,1);
+  assert.deepEqual(events.at(-1).state.files,['feature.txt']);
+  assert.ok(events.some(e=>e.type==='retry.scheduled'));
+  assert.ok(events.some(e=>e.type==='verification.completed' && e.data.status==='Failed'));
+  assert.ok(events.every(e=>e.version===1 && e.runId===s.id));
+  const q=await setup('decision');
+  const blockedEvents=[];
+  const b=await startRun(q,'Fix feature',{}, {onEvent:e=>blockedEvents.push(e)});
+  assert.equal(b.status,'blocked');
+  assert.equal(blockedEvents.at(-1).type,'run.blocked');
+  assert.equal(blockedEvents.at(-1).state.status,'Blocked');
+  assert.ok(!JSON.stringify(blockedEvents).includes(b.question));
+  const resumed=await resumeRun(q,b.id,'approved detail secret=private-answer',{onEvent:e=>blockedEvents.push(e)});
+  assert.equal(resumed.status,'ready',resumed.question);
+  assert.equal(blockedEvents.at(-1).type,'run.completed');
+  assert.ok(!JSON.stringify(blockedEvents).includes('private-answer'));
+});
+
+test('parallel presentation dispatches distinct running agent calls before completions',async()=>{
+  const p=await setup('parallel-happy',parallelConfig);
+  const events=[];
+  const s=await startRun(p,'Fix feature',{}, {onEvent:e=>events.push(e)});
+  assert.equal(s.status,'ready',s.question);
+  const starts=events.filter(e=>e.type==='agent.started'&&e.data.role==='developer');
+  assert.equal(starts.length,2);
+  assert.notEqual(starts[0].data.call,starts[1].data.call);
+  assert.equal(starts[1].state.agents.filter(a=>a.status==='Running').length,2);
+  assert.equal(events.at(-1).state.agentCalls,s.agentCalls);
+});
+
+
+test('CLI JSONL cancellation fails closed and legacy report stays available',async()=>{
+  const p=await setup('cancel');
+  const cli=fileURLToPath(new URL('../src/cli.mjs',import.meta.url));
+  const child=spawn(process.execPath,[cli,'run','--project',p.root,'--goal','Fix feature','--format','jsonl'],{stdio:['ignore','pipe','pipe']});
+  const done=once(child,'close');
+  const events=[];
+  for await (const line of createInterface({input:child.stdout})) {
+    const e=JSON.parse(line);
+    events.push(e);
+    if(e.type==='agent.started') setTimeout(()=>child.kill('SIGINT'),250);
+  }
+  const [code]=await done;
+  assert.equal(code,2);
+  assert.equal(events.at(-1).type,'run.blocked');
+  assert.equal(events.at(-1).state.unknownUsageCalls,1);
+  assert.equal(events.at(-1).state.remainingBudget,null);
+  assert.ok(events.some(e=>e.type==='agent.failed'));
+  assert.ok(!events.some(e=>e.type==='run.completed'));
+  const s=(await listRuns(p))[0];
+  assert.equal(s.status,'blocked');
+  const report=await execute([process.execPath,cli,'report',s.id,'--project',p.root],{cwd:p.root});
+  assert.ok(passed(report));
+  assert.match(report.stdout,/Autonomous run/);
+  for(const format of ['chat','terminal','quiet','json','jsonl']) {
+    const formatted=await execute([process.execPath,cli,'report',s.id,'--project',p.root,'--format',format],{cwd:p.root});
+    assert.ok(passed(formatted));
+    assert.doesNotMatch(formatted.stdout,/\x1b/);
+    if(format==='json') assert.equal(JSON.parse(formatted.stdout)[0].state.status,'Blocked');
+    else if(format==='jsonl') assert.equal(JSON.parse(formatted.stdout).state.status,'Blocked');
+    else assert.match(formatted.stdout,/Agent Orchestrator/);
+  }
 });

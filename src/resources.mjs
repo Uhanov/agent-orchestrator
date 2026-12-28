@@ -64,7 +64,7 @@ export function createResourceState(runs=[], config) {
   }));
   return {calls:[],alerts:[],progress:[],advisories:[],history,stop:null};
 }
-export function recordCall(s,c,call) {
+export function recordCall(s,c,call,{warn=true}={}) {
   s.calls.push(call);
   const related=s.calls.filter(x=>x.taskIndex===call.taskIndex && (call.taskIndex!==null || x.role===call.role));
   const level=related.reduce((l,x)=>LEVELS.indexOf(x.level)>LEVELS.indexOf(l)?x.level:l,call.level);
@@ -75,7 +75,7 @@ export function recordCall(s,c,call) {
   const alert=(kind,message)=>{
     if(s.alerts.some(a=>a.kind===kind && a.taskIndex===call.taskIndex && (call.taskIndex!==null || a.role===call.role))) return;
     s.alerts.push({kind,message,taskIndex:call.taskIndex,role:call.role,call:call.n});
-    console.warn('Resource monitor: '+message);
+    if(warn) console.warn('Resource monitor: '+message);
   };
   if(total>=estimate*c.warningRatio) alert('budget-warning',`${level} work consumed ${total} tokens (expected ${Math.round(estimate)}; task ${call.taskIndex===null?call.role:call.taskIndex+1}).`);
   if(call.elapsedMs>=1000 && call.tokens/(call.elapsedMs/1000)>c.maxTokensPerSecond) alert('rate-warning',`Token rate exceeded ${c.maxTokensPerSecond}/s on ${call.role} (${call.model}).`);
