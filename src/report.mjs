@@ -105,6 +105,10 @@ export function renderReport(s) {
     for(const a of s.resources.advisories) lines.push('- Deferred advisory (not authorized work): '+oneLine(a.text));
     if(s.resources.stop) lines.push('- Stop: '+oneLine(s.resources.stop));
   }
+  if (s.providerPauses?.length) {
+    lines.push('', '## Provider admission pauses');
+    for (const pause of s.providerPauses) lines.push(`- Call ${pause.call} ${pause.role}: ${oneLine(pause.message)}; paused ${pause.pausedAt}; resumed ${pause.resumedAt}`);
+  }
   if (s.question) lines.push('', '## Owner action',oneLine(s.question));
   lines.push('', 'Local report. Verify findings and redact private project details before sharing.');
   return lines.join('\n')+'\n';

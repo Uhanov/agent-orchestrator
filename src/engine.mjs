@@ -1,8 +1,10 @@
 import { budgetTokens } from './tokenUsage.mjs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
+import { recoverableProviderPause } from './providerPause.mjs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { execute, git, passed } from './process.mjs';
 import { atomicJson, readJson, validateConfig, getContext, selectGoal, runDir, acquireLock, listRuns } from './project.mjs';
 import { callProvider, rolePrompt, COMMIT_KINDS } from './roles.mjs';
@@ -305,17 +307,20 @@ function session(project, state) {
       await save();
       console.log('Task:', current.title);
       while (true) {
-        assert(state.attempt < state.config.limits.maxAttemptsPerTask, 'Repair limit reached for task: ' + current.title);
-        await assertAllowed(state);
-        state.attempt++;
-        await save();
-        const declared = classify(current.domains, await changedPaths(state.worktree));
-        if(worker?.status==='prepared' && state.attempt===1) await integrateWorker(worker);
-        else {
-          if(worker?.status==='prepared') {worker.status='superseded';await save();}
-          const implementation = await agent('developer', { goal: state.goal, context: await scopedContext(declared), domains:declared, task: current, feedback: state.feedback });
+        const resumeReview = state.resumeReview?.stage === 'task' ? state.resumeReview : null;
+        if (!resumeReview) {
+          assert(state.attempt < state.config.limits.maxAttemptsPerTask, 'Repair limit reached for task: ' + current.title);
           await assertAllowed(state);
-          if (implementation.status === 'blocked') throw new Blocked(implementation.question);
+          state.attempt++;
+          await save();
+          const declared = classify(current.domains, await changedPaths(state.worktree));
+          if(worker?.status==='prepared' && state.attempt===1) await integrateWorker(worker);
+          else {
+            if(worker?.status==='prepared') {worker.status='superseded';await save();}
+            const implementation = await agent('developer', { goal: state.goal, context: await scopedContext(declared), domains:declared, task: current, feedback: state.feedback });
+            await assertAllowed(state);
+            if (implementation.status === 'blocked') throw new Blocked(implementation.question);
+          }
         }
         const paths = await changedPaths(state.worktree);
         assertPathScope(current,paths);
@@ -328,8 +333,10 @@ function session(project, state) {
         const verification = verificationDecision(paths,domains);
         const selection = selectGates(state.config,'task',paths,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0});
         const {gates,skipped} = selection;
-        const checks = await commands('task', gates, tree);
-        recordGates('task',tree,domains,skipped,checks,verification,selection.skippedReasons);
+        if (resumeReview) assert(resumeReview.tree === tree, 'Saved review tree changed.');
+        const checks = resumeReview ? state.gateHistory.at(-1).checks : await commands('task', gates, tree);
+        if (!resumeReview) recordGates('task',tree,domains,skipped,checks,verification,selection.skippedReasons);
+        delete state.resumeReview;
         await assertSnapshot(state, tree);
         if (checks.some(r => !r.passed)) {
           state.feedback = 'Required check failed. Fix root cause without weakening tests. ' + failEvidence(checks);
@@ -390,8 +397,11 @@ function session(project, state) {
     const verification = verificationDecision(baseDiff,domains);
     const selection = selectGates(state.config,'final',baseDiff,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0});
     const {gates,skipped} = selection;
-    const checks = await commands('final', gates, tree);
-    recordGates('final',tree,domains,skipped,checks,verification,selection.skippedReasons);
+    const resumeReview = state.resumeReview?.stage === 'final' ? state.resumeReview : null;
+    if (resumeReview) assert(resumeReview.tree === tree, 'Saved final review tree changed.');
+    const checks = resumeReview ? state.gateHistory.at(-1).checks : await commands('final', gates, tree);
+    if (!resumeReview) recordGates('final',tree,domains,skipped,checks,verification,selection.skippedReasons);
+    delete state.resumeReview;
     await assertSnapshot(state, tree);
     if (checks.some(r => !r.passed)) { const message='Final check failed: ' + failEvidence(checks); await incident('final-check',message,tree,domains,checks); return message; }
     assert(!verification.blocked,verification.blockReason);
@@ -583,6 +593,39 @@ export async function resumeRun(project, id, answer) {
     state.verification ??= {constraints:parseVerificationConstraints([state.goal.title,...state.goal.acceptance].join('\n')).constraints,decisions:[]};
     assert(state.status !== 'ready', 'Run already accepted.');
     assert(!state.resources?.stop,state.resources?.stop);
+    assert(typeof answer === 'string' && answer.trim(), 'Resume requires explicit owner guidance using --answer.');
+    if (state.unknownUsageCalls === 1 && ['planner','developer','reviewer'].includes(state.agentUsage?.at(-1)?.role)) {
+      const directory = runDir(project,id);
+      const role = state.agentUsage.at(-1).role;
+      const log = join(directory,'logs',String(state.agentCalls).padStart(3,'0')+'-'+role);
+      let denial, pausedAt;
+      try {
+        const receipt = await readJson(join(log,'events.json'));
+        const invocation = await readJson(join(log,'invocation.json'));
+        const plannerCall = state.agentUsage.findLast(c=>c.role==='planner' || c.role==='parallelPlanner');
+        const plan = role === 'planner' ? null : await readJson(join(directory,'logs',String(plannerCall.n).padStart(3,'0')+'-'+plannerCall.role,'response.json'));
+        denial = recoverableProviderPause(state,receipt,plan,invocation);
+        pausedAt = (await stat(join(log,'events.json'))).mtimeMs;
+      } catch { /* Missing evidence does not authorize a retry. */ }
+      if (denial) {
+        await assertBranch(state);
+        if (denial.reviewStage) await assertSnapshot(state,denial.tree);
+        else assert(await clean(state.worktree), 'Rate-limited workspace changed; inspect before resuming.');
+        assert(await git(project.root,'rev-parse','HEAD') === state.base, 'Base commit changed; saved plan requires revalidation.');
+        const baseConfig = await git(project.root,'show',state.base+':.autodev/config.json');
+        assert(isDeepStrictEqual(state.config,JSON.parse(baseConfig)), 'Saved effective configuration differs from base; owner review required.');
+        assert(await git(project.root,'diff','--name-only','HEAD','--','.autodev','AGENTS.md') === '', 'Owner configuration or rules changed; saved plan requires revalidation.');
+        assert(await git(state.worktree,'show','HEAD:.autodev/config.json') === baseConfig, 'Candidate configuration changed; saved plan requires revalidation.');
+        const remaining = Date.parse(state.deadlineAt)-pausedAt;
+        assert(remaining > 0, 'Run time budget exhausted before provider denial.');
+        state.deadlineAt = new Date(Date.now()+remaining).toISOString();
+        state.unknownUsageCalls--;
+        if (denial.role === 'developer') state.attempt--;
+        if (denial.reviewStage) state.resumeReview = {stage:denial.reviewStage,tree:denial.tree};
+        (state.providerPauses ??= []).push({call:state.agentCalls,role:denial.role,pausedAt:new Date(pausedAt).toISOString(),resumedAt:now(),message:denial.message});
+        state.agentUsage.at(-1).admissionDenied = true;
+      }
+    }
     assert(!state.unknownUsageCalls, 'Prior agent usage is unknown; inspect and start a new metered run from a validated commit.');
     assert(!state.parallel || state.parallel.activeWave==null || state.parallel.waves[state.parallel.activeWave]?.status==='prepared','Incomplete parallel wave; inspect retained worktrees and start a new run.');
     assert(!state.inFlight, 'Previous command outcome is uncertain; inspect worktree and logs. Start a new run from a validated commit if needed.');
