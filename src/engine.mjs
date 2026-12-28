@@ -19,6 +19,8 @@ import { resourceConfig, route, createResourceState, recordCall, rejectCandidate
 import { selectVerificationProfile, profileIncludes, parseVerificationConstraints } from './verification.mjs';
 import { browserTaskRequired, configuredBrowserCoverage } from './browser.mjs';
 
+import { skillContext } from './skills.mjs';
+
 class Blocked extends Error {}
 const assert = (condition, message) => { if (!condition) throw new Blocked(message); };
 const now = () => new Date().toISOString();
@@ -29,7 +31,7 @@ export async function changedPaths(cwd, base = 'HEAD') {
   return [...new Set([...zeroPaths(await git(cwd, 'diff', '--name-only', '--no-renames', '-z', base, '--')), ...zeroPaths(await git(cwd, 'ls-files', '--others', '--exclude-standard', '-z'))])];
 }
 export function protectedChanges(paths, config) {
-  const builtIn = ['.autodev', '.gitmodules', 'AGENTS.md', 'tools/agent-orchestrator'];
+  const builtIn = ['.autodev', '.gitmodules', 'AGENTS.md', 'tools/agent-orchestrator', 'tools/agent-skills'];
   const manifests = new Set(['package.json','package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','yarn.lock','bun.lock','bun.lockb','Cargo.toml','Cargo.lock','go.mod','go.sum','pyproject.toml','poetry.lock','uv.lock','Pipfile','Pipfile.lock','Gemfile','Gemfile.lock']);
   return paths.filter(path => [...builtIn, ...config.protectedPaths].some(p => path === p || path.startsWith(p + '/')) || path.split('/').some(s => s === 'AGENTS.md' || s === '.git' || s.startsWith('.env') || manifests.has(s) || /^requirements.*\.txt$/.test(s)));
 }
@@ -106,6 +108,9 @@ function session(project, state, onEvent) {
     const policy = selectVerificationProfile(config,{goal:state.goal,tasks:state.tasks,domains:params.domains});
     prompt += '\nVerification is controlled by the orchestrator. Do not execute any project verification commands yourself. The orchestrator runs only the owner-configured gates permitted by the selected profile. Maximum profile: '+policy.maxProfile+'.';
     if (compact) prompt += '\nCompact task mode: read only files directly relevant to the acceptance criteria. Start with named paths and narrow searches; read line ranges, not whole files. Avoid repository-wide exploration, history, reports and unrelated documentation. Planner: return a short implementation plan, affected paths, acceptance and risks; no architecture audit. Developer: use the current task; reviewer: inspect the scoped diff and gate evidence. Stop exploring once enough evidence exists.';
+    const specialist=await skillContext(project.root,config.skills,role,params);
+    prompt+=specialist.prompt;
+    if(telemetry) telemetry.promptChars=prompt.length;
     const started=Date.now();
     const model=modelFor(config,role) ?? null;
     activeCalls.set(n,{call:n,role,model:model===null?null:safeText(model),status:'Running',tokens:null});
@@ -121,7 +126,7 @@ function session(project, state, onEvent) {
     }
     const charged = budgetTokens(res.usage,res.usageDetails,config.tokenBudget);
     const outcome = res.error || !res.usage.known ? 'Failed' : res.value?.status==='blocked'||res.value?.verdict==='blocked'||res.value?.action==='blocked' ? 'Blocked' : 'Completed';
-    res.accounting = {n,role,...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
+    res.accounting = {n,role,...(specialist.skills.length?{skillsSupplied:specialist.skills}:{}),...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
     if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:charged,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
     return res;
   }
