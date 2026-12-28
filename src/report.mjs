@@ -1,7 +1,12 @@
 export function renderReport(s) {
   const oneLine = value => String(value ?? '').replace(/[\r\n]+/g,' ').slice(0,2000);
   const evidenceLine = e => typeof e === 'string' ? oneLine(e) : oneLine(e.id+' ['+e.scope+'/'+e.status+'] '+e.details+' (gates: '+e.checkIds.join(', ')+')');
-  const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, '', '## Accepted tasks'];
+  const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, ''];
+  if (s.agentUsage?.length) {
+    lines.push('- Budget consumed: '+s.budgetTokens+'/'+s.config.limits.maxReportedTokens, '', '## Agent usage');
+    for (const c of s.agentUsage) lines.push(`- Call ${c.n} ${c.role}: input ${c.inputTokens ?? 'unknown'}, cached input ${c.cachedInputTokens ?? 'unknown'}, output ${c.outputTokens ?? 'unknown'}, reasoning ${c.reasoningOutputTokens ?? 'unknown'}, budget ${c.budgetTokens}, tools ${c.toolCalls ?? 'unknown'}, duration ${c.elapsedMs} ms`);
+  }
+  lines.push('', '## Accepted tasks');
   for (const task of s.completed) {
     lines.push(`- ${oneLine(task.title)} — ${task.commit.slice(0,8)}`);
     for (const evidence of task.evidence) lines.push(`  - Evidence: ${evidenceLine(evidence)}`);
@@ -28,11 +33,12 @@ export function renderReport(s) {
   if (s.gateHistory?.length) {
     lines.push('', '## Gate receipts');
     for (const h of s.gateHistory) {
-      lines.push('- '+h.stage+' '+h.tree.slice(0,12)+' domains: '+h.domains.join(', ')+'; skipped: '+(h.skipped.join(', ') || 'none'));
+      lines.push('- '+h.stage+' '+(h.tree || '').slice(0,12)+' domains: '+h.domains.join(', ')+'; skipped: '+(h.skipped.join(', ') || 'none'));
       for (const [id,reason] of Object.entries(h.skippedReasons || {})) lines.push('  - Skipped '+id+': '+oneLine(reason));
       if (h.verification) lines.push('  - Profile: '+h.verification.selectedProfile+' (required '+h.verification.requiredProfile+', maximum '+h.verification.maxProfile+').');
       for (const c of h.checks) {
         lines.push('  - '+c.id+' ['+c.scope+']: '+(c.passed ? 'PASS' : 'FAIL')+(c.reused ? ' (reused same tree)' : '')+'; log #'+c.seq);
+        if (c.argv) lines.push('    - Command: '+oneLine(JSON.stringify(c.argv)));
         if(c.runtime) {
           lines.push('    - Runtime readiness: '+(c.runtime.ready?'ready in '+c.runtime.readyMs+' ms':'not ready')+'; duration '+c.runtime.durationMs+' ms; server log: '+oneLine(c.runtime.serverLog));
           if (c.runtime.browser) {
@@ -98,6 +104,10 @@ export function renderReport(s) {
     for(const [level,h] of Object.entries(s.resources.history)) lines.push('- Historical '+level+': '+h.count+' successful task samples, median '+h.median+' reported tokens');
     for(const a of s.resources.advisories) lines.push('- Deferred advisory (not authorized work): '+oneLine(a.text));
     if(s.resources.stop) lines.push('- Stop: '+oneLine(s.resources.stop));
+  }
+  if (s.providerPauses?.length) {
+    lines.push('', '## Provider admission pauses');
+    for (const pause of s.providerPauses) lines.push(`- Call ${pause.call} ${pause.role}: ${oneLine(pause.message)}; paused ${pause.pausedAt}; resumed ${pause.resumedAt}`);
   }
   if (s.question) lines.push('', '## Owner action',oneLine(s.question));
   lines.push('', 'Local report. Verify findings and redact private project details before sharing.');

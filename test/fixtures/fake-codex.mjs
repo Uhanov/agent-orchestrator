@@ -1,10 +1,16 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { realpath, readFile, writeFile } from 'node:fs/promises';
 const args = process.argv.slice(2);
 const schema = JSON.parse(await readFile(args[args.indexOf('--output-schema') + 1], 'utf8'));
 const path = args[args.indexOf('--output-last-message') + 1];
 const prompt = args.at(-1);
 const scenario = JSON.parse(await readFile('scenario.json','utf8')).scenario;
 const props = schema.properties;
+if (scenario === 'workspace-access') {
+  const expected = props.summary ? 'workspace-write' : 'read-only';
+  if (await realpath(args[args.indexOf('--cd') + 1]) !== await realpath(process.cwd())) throw new Error('Wrong explicit workspace');
+  if (args[args.indexOf('--sandbox') + 1] !== expected) throw new Error('Wrong sandbox');
+  if (!prompt.includes('Sandbox: ' + expected) || !prompt.includes('attempt a read-only command')) throw new Error('Missing workspace guidance');
+}
 let result;
 if ((props.tasks || props.action) && prompt.includes('"disposition":"out-of-scope"')) throw new Error('Out-of-scope candidate leaked into planning');
 if (scenario === 'scoped-context') {

@@ -6,7 +6,7 @@ const atLeast = (a, b) => rank(a) >= rank(b);
 
 export function verificationConfig(value) {
   if (value === undefined) return undefined;
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'mode') || value.mode !== 'adaptive') {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'mode') || !['adaptive', 'targeted', 'full'].includes(value.mode)) {
     throw new Error('Invalid verification config');
   }
   return value;
@@ -19,8 +19,14 @@ function normalizedGoalText(goal) {
 
 export function parseVerificationConstraints(text = '') {
   const source = String(text);
-  const fullRequested = /\b(?:run|execute|perform)\s+(?:the\s+)?(?:full|complete|entire)\s+(?:regression\s+)?(?:test\s+)?(?:suite|set|run|checks?)\b|(?:запусти|запустить|выполни|выполнить)\s+полный\s+(?:набор\s+)?(?:регрессионных\s+)?(?:тестов|прогон|регрессию)/i.test(source);
-  const fullProhibited = /\b(?:no|do not|don't|dont|never|avoid|skip|without)\s+(?:run\s+)?(?:the\s+)?(?:full|complete|entire)?\s*(?:regression\s+)?(?:test\s+)?(?:suite|set|run|checks?|tests?|playwright|vitest|build)\b|\bfull\s+(?:regression\s+)?(?:test\s+)?suite\s+(?:only\s+(?:on|upon|after)\s+(?:my\s+)?direct\s+request|unless\s+(?:i|the owner)\s+(?:explicitly\s+)?(?:ask|request))\b|(?:не запускай|не запускайте|не запускать|не выполнять|не запускается|без)\s+(?:полный|полную|полного|полной|полное)?\s*(?:(?:набор|прогон|прогона|регрессию|регрессионный|регрессионного)\s+)?(?:регрессионных\s+)?(?:тестов|тесты|прогон|прогона|регрессию|регрессионный\s+прогон|regression\s+suite|test\s+suite|сборку|сборки|build)|полный\s+(?:регрессионный\s+)?прогон\s+только\s+(?:по|при)\s+(?:моему\s+)?прямому\s+запросу/i.test(source);
+  const requestedPattern = /\b(?:run|execute|perform)\s+(?:the\s+)?(?:full|complete|entire)\s+(?:regression\s+)?(?:test\s+)?(?:suite|set|run|checks?)\b|(?:запусти|запустить|выполни|выполнить)\s+полный\s+(?:набор\s+)?(?:регрессионных\s+)?(?:тестов|прогон|регрессию)/gi;
+  const prohibitedPattern = /\b(?:no|do not|don't|dont|never|avoid|skip|without)\s+(?:(?:run|execute|perform)\s+)?(?:the\s+)?(?:full|complete|entire)?\s*(?:regression\s+)?(?:test\s+)?(?:suite|set|run|checks?|tests?|playwright|vitest|build)\b|\bfull\s+(?:regression\s+)?(?:test\s+)?suite\s+(?:only\s+(?:on|upon|after)\s+(?:my\s+)?direct\s+request|unless\s+(?:i|the owner)\s+(?:explicitly\s+)?(?:ask|request))\b|(?:не запускай|не запускайте|не запускать|не выполнять|не запускается|без)\s+(?:полный|полную|полного|полной|полное)?\s*(?:(?:набор|прогон|прогона|регрессию|регрессионный|регрессионного)\s+)?(?:регрессионных\s+)?(?:тестов|тесты|прогон|прогона|регрессию|регрессионный\s+прогон|regression\s+suite|test\s+suite|сборку|сборки|build)|полный\s+(?:регрессионный\s+)?прогон\s+только\s+(?:по|при)\s+(?:моему\s+)?прямому\s+запросу/gi;
+  const prohibitions = [...source.matchAll(prohibitedPattern)];
+  const fullProhibited = prohibitions.length > 0;
+  // An affirmative match inside a negated instruction is not an independent request.
+  const fullRequested = [...source.matchAll(requestedPattern)].some(request =>
+    !prohibitions.some(denial => request.index < denial.index + denial[0].length &&
+      denial.index < request.index + request[0].length));
   const targetedOnly = /\b(?:only|just)\s+(?:run\s+)?(?:the\s+)?targeted\s+(?:checks|tests)\b|только\s+целевые\s+(?:проверки|тесты)|только\s+затронутые\s+тесты/i.test(source);
   const constraints = [];
   if (fullProhibited) constraints.push({ kind: 'maximum-profile', profile: 'standard', source: 'user-goal' });
@@ -36,7 +42,8 @@ function profileForRisk(level) {
 }
 
 export function selectVerificationProfile(config, { goal, tasks = [], paths = [], domains = [] } = {}) {
-  const adaptive = config?.verification?.mode === 'adaptive';
+  const mode = config?.verification?.mode;
+  const adaptive = mode !== undefined;
   const parsed = parseVerificationConstraints(normalizedGoalText(goal));
   const reasons = [];
   const goalCandidate = {
@@ -66,15 +73,20 @@ export function selectVerificationProfile(config, { goal, tasks = [], paths = []
     requiredProfile = 'full';
     reasons.push('This project has no adaptive verification config; existing mandatory checks retain the full profile.');
   }
-  if (parsed.fullRequested) {
+  if (mode === 'full' || parsed.fullRequested) {
     requiredProfile = 'full';
-    reasons.push('The user explicitly requested the full test suite.');
+    reasons.push(mode === 'full' ? 'Owner configuration requires full verification.' : 'The user explicitly requested the full test suite.');
   }
 
-  const maxProfile = parsed.targetedOnly ? 'targeted' : parsed.fullProhibited ? 'standard' : 'full';
+  const maxProfile = mode === 'targeted' || parsed.targetedOnly ? 'targeted' : parsed.fullProhibited ? 'standard' : 'full';
   if (parsed.targetedOnly) reasons.push('The user limited this run to targeted checks.');
   else if (parsed.fullProhibited) reasons.push('The user prohibited the full regression/test suite.');
 
+  if (mode === 'targeted') reasons.push('Owner configuration allows only explicitly targeted gates.');
+  const constraints = [...parsed.constraints];
+  if (mode === 'targeted') constraints.push({kind:'maximum-profile',profile:'targeted',source:'owner-config'});
+  if (mode === 'full') constraints.push({kind:'minimum-profile',profile:'full',source:'owner-config'});
+  const conflict = (mode === 'full' || parsed.fullRequested) && maxProfile !== 'full';
   const selectedProfile = rank(requiredProfile) > rank(maxProfile) ? maxProfile : requiredProfile;
   const blocked = rank(requiredProfile) > rank(maxProfile);
   const blockReason = blocked
@@ -82,12 +94,13 @@ export function selectVerificationProfile(config, { goal, tasks = [], paths = []
     : null;
   if (blocked) reasons.push(blockReason);
   return {
-    policy: adaptive ? 'adaptive' : 'legacy-mandatory',
+    policy: mode || 'legacy-mandatory',
+    conflict,
     requiredProfile,
     selectedProfile,
     maxProfile,
     risk,
-    constraints: parsed.constraints,
+    constraints,
     reasons,
     blocked,
     ...(blockReason ? { blockReason } : {})

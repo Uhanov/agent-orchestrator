@@ -374,3 +374,17 @@ npm test
 Contributions welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 MIT License.
+
+### Explicit verification policy
+
+Set `verification.mode` in the owner-controlled `.autodev/config.json` to `targeted`, `full`, or `adaptive`. `targeted` caps verification at gates explicitly marked with `profile: "targeted"`. `full` requires full verification, subject to owner constraints. `adaptive` retains risk-based selection. Existing configurations without the field retain legacy mandatory checks. A conflicting explicit request and configured limit blocks before agent calls. If risk requires a higher profile than authorized, acceptance remains blocked. Only the orchestrator selects and executes verification gates; agent prompts prohibit independent verification commands. This is a role instruction under the existing provider sandbox, not an OS command allowlist. Reports include profile decisions, reasons, and executed command arguments.
+
+### Token accounting and compact context
+
+`tokenBudget: { "cachedInputWeight": 1 }` controls how cached input contributes to the existing `maxReportedTokens` budget. The weight must be greater than zero and at most one. The default charges every reported token; smaller owner-selected weights discount only validated cache subsets. This is a resource policy, not provider pricing. Missing cache data receives no discount. Codex exec uses one terminal turn usage receipt; intermediate cumulative snapshots are ignored and ambiguous terminal receipts stop the run. Reasoning tokens are already part of output tokens. Reports retain raw totals, weighted budget consumption, per-call usage, tool counts where available, and elapsed time. The budget is checked between calls; it is not a hard in-flight provider token cap.
+
+Targeted planning uses compact context: required project guidance and regression rules remain, historical roadmap and lessons are omitted, and agents are directed to narrow file searches. Gate receipts retain command results and artifact references while verbose output is truncated. Final reviewers receive the scoped diff references and compact commit summaries.
+
+### Resume after provider admission limits
+
+After the provider becomes available, use `autodev resume RUN_ID --answer "Provider access restored; continue the approved goal"`. A sequential Codex admission denial is recoverable only when the saved terminal event log proves the turn was rejected before output or tool activity. The original plan, base, configuration, worktree and any saved review evidence must match. Completed stages and accumulated token/call counts are preserved; only an unused developer attempt is restored. The deadline excludes the confirmed provider wait. Partial turns, ambiguous usage, changed configuration or uncertain parallel work remain blocked. No automatic provider retry is scheduled.
