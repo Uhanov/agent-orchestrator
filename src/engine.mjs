@@ -1,3 +1,4 @@
+import { budgetTokens } from './tokenUsage.mjs';
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -51,10 +52,16 @@ function session(project, state) {
   function budget() {
     assert(!state.resources?.stop,state.resources?.stop);
     assert(remaining() > 0, 'Run time budget exhausted.');
-    assert(state.reportedTokens < state.config.limits.maxReportedTokens, 'Reported token budget reached.');
+    assert((state.budgetTokens ?? state.reportedTokens) < state.config.limits.maxReportedTokens, 'Reported token budget reached.');
   }
   async function invoke(role,params,cwd,n) {
     let config=state.config, telemetry, prompt;
+    const compact = config.verification?.mode === 'targeted' || selectVerificationProfile(config,{goal:state.goal}).selectedProfile === 'targeted';
+    // Receipts retain identifiers, commands, results and evidence paths; trim verbose logs for every role.
+    params = {...params,checks:compactReceipts(params.checks,{outputChars:1500}),baseline:compactReceipts(params.baseline,{outputChars:1500})};
+    if (compact && role === 'reviewer' && params.final && params.task?.completed) {
+      params.task = {...params.task,completed:params.task.completed.map(({title,commit})=>({title,commit}))};
+    }
     if(resources && state.resources) {
       const taskIndex=role==='developer' || (role==='reviewer' && !params.final) ? (params.resourceTaskIndex??state.taskIndex) : null;
       const task=taskIndex===null?null:state.tasks[taskIndex];
@@ -70,14 +77,19 @@ function session(project, state) {
     } else prompt=rolePrompt(role,params);
     const policy = selectVerificationProfile(config,{goal:state.goal,tasks:state.tasks,domains:params.domains});
     prompt += '\nVerification is controlled by the orchestrator. Do not execute any project verification commands yourself. The orchestrator runs only the owner-configured gates permitted by the selected profile. Maximum profile: '+policy.maxProfile+'.';
+    if (compact) prompt += '\nCompact task mode: read only files directly relevant to the acceptance criteria. Start with named paths and narrow searches; read line ranges, not whole files. Avoid repository-wide exploration, history, reports and unrelated documentation. Planner: return a short implementation plan, affected paths, acceptance and risks; no architecture audit. Developer: use the current task; reviewer: inspect the scoped diff and gate evidence. Stop exploring once enough evidence exists.';
     const started=Date.now();
     const res=await callProvider({role,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
       prompt,resourceReview:!!telemetry,ensureGroupExit:cwd!==state.worktree,timeoutMs:Math.min(remaining(),state.config.limits.commandTimeoutSeconds*1000)});
-    if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:res.usage.tokens,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
+    const charged = budgetTokens(res.usage,res.usageDetails,config.tokenBudget);
+    res.accounting = {n,role,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
+    if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:charged,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
     return res;
   }
   function meter(res) {
+    state.budgetTokens = (state.budgetTokens ?? state.reportedTokens) + res.accounting.budgetTokens;
     state.reportedTokens += res.usage.tokens;
+    (state.agentUsage ??= []).push(res.accounting);
     if (!res.usage.known) state.unknownUsageCalls++;
     if(res.telemetry) recordCall(state.resources,resources,res.telemetry);
   }
@@ -106,7 +118,7 @@ function session(project, state) {
     const files = contextFiles(state.config, domains);
     if (!files.length) return state.context;
     assert(await git(project.root,'rev-parse','HEAD') === state.base && await clean(project.root), 'Original project context changed during run; start a new run.');
-    return getContext(project.root, [...state.config.contextFiles, ...files]);
+    return getContext(project.root, [...state.config.contextFiles, ...files], {compact:state.config.verification?.mode === 'targeted'});
   }
   async function commands(kind, list, tree, workspace = state) {
     const results = [];
@@ -212,7 +224,7 @@ function session(project, state) {
       }
       budget();
       assert(state.agentCalls+calls.length<=state.config.limits.maxAgentCalls,'Parallel call budget exhausted.');
-      assert(state.config.limits.maxReportedTokens-state.reportedTokens>=calls.length*state.config.parallel.tokenReservePerWorker,'Parallel token reservation unavailable.');
+      assert(state.config.limits.maxReportedTokens-(state.budgetTokens ?? state.reportedTokens)>=calls.length*state.config.parallel.tokenReservePerWorker,'Parallel token reservation unavailable.');
       // Reserve all call IDs before dispatch. Only the parent writes run state.
       for(const call of calls) { call.n=++state.agentCalls; call.w.agentCall=call.n; call.w.status='running'; }
       wave.status='running';state.phase='parallel-developing';state.inFlight='parallel-developers';
@@ -539,7 +551,7 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
     if (browserTaskRequired(goal) && !configuredBrowserCoverage(config).configured) {
       throw new Error('Browser preflight blocked before agent calls: this UI/browser goal needs an owner-approved runtime gate covering desktop and mobile. Run `autodev setup --preview`, review the detected commands, then `autodev setup --apply` and commit .autodev/config.json. If no safe gate is discoverable, configure an owner-approved runtime gate first.');
     }
-    const context = await getContext(project.root, config.contextFiles);
+    const context = await getContext(project.root, config.contextFiles, {compact:config.verification?.mode === 'targeted' || selectVerificationProfile(config,{goal}).selectedProfile === 'targeted'});
     const base = await git(project.root, 'rev-parse', 'HEAD');
     const id = new Date().toISOString().replace(/[^0-9]/g, '').slice(0,14) + '-' + randomUUID().slice(0,8);
     const directory = runDir(project, id);

@@ -36,7 +36,7 @@ export function chooseWave(state) {
   const cfg=state.config.parallel;
   if (!cfg || state.parallel?.disabled || state.attempt || state.feedback) return [];
   const remainingCalls=state.config.limits.maxAgentCalls-state.agentCalls;
-  const remainingTokens=state.config.limits.maxReportedTokens-state.reportedTokens;
+  const remainingTokens=state.config.limits.maxReportedTokens-(state.budgetTokens ?? state.reportedTokens);
   // Leave one call per task for review, plus a final reviewer. Token reserve is
   // an admission estimate, not a provider-enforced hard token limit.
   const slots=Math.min(cfg.maxWorkers,Math.floor((remainingCalls-1)/2),Math.floor(remainingTokens/cfg.tokenReservePerWorker));

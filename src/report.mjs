@@ -1,7 +1,12 @@
 export function renderReport(s) {
   const oneLine = value => String(value ?? '').replace(/[\r\n]+/g,' ').slice(0,2000);
   const evidenceLine = e => typeof e === 'string' ? oneLine(e) : oneLine(e.id+' ['+e.scope+'/'+e.status+'] '+e.details+' (gates: '+e.checkIds.join(', ')+')');
-  const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, '', '## Accepted tasks'];
+  const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, ''];
+  if (s.agentUsage?.length) {
+    lines.push('- Budget consumed: '+s.budgetTokens+'/'+s.config.limits.maxReportedTokens, '', '## Agent usage');
+    for (const c of s.agentUsage) lines.push(`- Call ${c.n} ${c.role}: input ${c.inputTokens ?? 'unknown'}, cached input ${c.cachedInputTokens ?? 'unknown'}, output ${c.outputTokens ?? 'unknown'}, reasoning ${c.reasoningOutputTokens ?? 'unknown'}, budget ${c.budgetTokens}, tools ${c.toolCalls ?? 'unknown'}, duration ${c.elapsedMs} ms`);
+  }
+  lines.push('', '## Accepted tasks');
   for (const task of s.completed) {
     lines.push(`- ${oneLine(task.title)} — ${task.commit.slice(0,8)}`);
     for (const evidence of task.evidence) lines.push(`  - Evidence: ${evidenceLine(evidence)}`);

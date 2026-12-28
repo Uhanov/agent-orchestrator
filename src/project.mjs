@@ -1,3 +1,4 @@
+import { tokenBudgetConfig } from './tokenUsage.mjs';
 import { mkdir, readFile, writeFile, rename, readdir, open, unlink, chmod, realpath } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, relative } from 'node:path';
@@ -51,6 +52,7 @@ export function validateConfig(c) {
   validateParallel(c.parallel);
   validateProvider(c.provider,argv);
   resourceConfig(c.resources);
+  tokenBudgetConfig(c.tokenBudget);
   return c;
 }
 export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }
@@ -112,10 +114,11 @@ export function runDir(project, id) {
   if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error('Invalid run ID');
   return join(project.dir, 'runs', id);
 }
-export async function getContext(root, files) {
+export async function getContext(root, files, { compact = false } = {}) {
   let context = '';
   const seen = new Set();
   for (const name of [...new Set([...STANDARD_CONTEXT_FILES, ...files])]) {
+    if (compact && ['.autodev/roadmap.md', '.autodev/lessons.md'].includes(name)) continue;
     const path = resolve(root, name);
     if (!existsSync(path)) continue;
     const resolved = await realpath(path);
