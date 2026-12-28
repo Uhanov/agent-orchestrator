@@ -49,6 +49,9 @@ Alternatively, from a standalone cloned orchestrator directory run `npm link` to
 
 ```sh
 autodev doctor
+autodev doctor --goal "Adjust the responsive settings UI"
+autodev setup --preview
+autodev setup --apply
 autodev run --goal "Find and fix reproducible settings synchronization regressions"
 autodev run
 autodev status
@@ -59,7 +62,23 @@ autodev release-plan
 
 Use `--project /path/to/target` from anywhere. Without an explicit goal, the highest-priority not-yet-started approved backlog item is chosen. One run handles one goal and a bounded sequence of tasks. It does not merge or push.
 
-`autodev doctor` is a read-only local preflight from the target Git project. It reports whether `.autodev/config.json` exists and passes the current validation, whether mandatory final checks are configured, and whether the selected provider command is present at its configured path or on `PATH`. It does not run setup, project checks, provider commands, or model requests. It does not determine provider authorization or available models. Exit code `0` means ready; `1` means configuration or provider readiness needs attention; `2` means the target project or config could not be inspected.
+`autodev doctor` is a read-only local preflight from the target Git project. It reports config validation, mandatory final-check presence, selected provider-command availability and statically detected browser tooling. `autodev doctor --goal "..."` also checks whether a browser/runtime gate is configured for a UI/browser goal. Doctor does not run setup, tests, providers, browsers, installers or model requests, and does not claim authorization, model or browser-binary availability. Exit code `0` means the requested preflight requirements are configured; `1` means attention is needed; `2` means the target project or config could not be inspected.
+
+`autodev setup --preview` is the read-only Smart Setup extension path for an existing `.autodev/config.json`. It inspects browser manifests, conventional config files at the project root, test/spec files, project names/devices/viewports, literal routes and Playwright `webServer` settings. It distinguishes a declared package from a locally installed CLI. It proposes a Playwright gate only when it can confirm desktop and mobile projects, a real Playwright test spec and route, and a loopback server command whose port and host can be made dynamic without shell evaluation. Cypress and incomplete configurations are reported with the missing evidence; multiple or nested workspace configs require owner configuration in this version. The orchestrator does not guess a server command or install a browser.
+
+`autodev setup --apply` is the explicit owner trust action. It adds only detected QA settings and gates, preserves existing setup, checks, quality gates and user options, refuses config races, and is idempotent. It runs no project command and installs nothing. `.autodev/config.json` remains protected from task agents. Review and commit the config change before starting a run; already-approved gates are reused without a per-run approval question.
+
+### Adaptive verification
+
+Smart Setup creates new configs with `"verification": { "mode": "adaptive" }`. The orchestrator selects a profile from goal risk, planned scope, and actual changed paths:
+
+- **Targeted** runs configured targeted gates for changed components. Visual criteria need a matching browser/runtime gate or explicit review evidence; a profile name does not claim that a screenshot was inspected.
+- **Standard** includes Targeted and Standard gates, existing per-task checks such as lint and typecheck, and configured affected-module tests.
+- **Full** includes every profile's gates and all existing mandatory final checks, including legacy `checks.final` commands.
+
+Owner-defined `quality.gates` may set `"profile": "targeted"`, `"standard"`, or `"full"`; an omitted profile is treated as Full. Smart Setup only assigns lower profiles to explicitly named changed/targeted or unit/affected scripts it found in the project manifest. Generic `test` and `build` remain Full. Detection only reads scripts and does not execute them.
+
+The orchestrator reads explicit limits from goal text such as “only targeted checks” and “do not run the full regression suite”. It will not start checks above that limit. If project risk requires a higher profile, the report records required and selected profiles, reasons, executed and skipped check IDs, then blocks acceptance rather than claiming full verification. Agents cannot select or lower the profile. Existing configs without adaptive mode preserve their previous mandatory full-check behavior unless the owner explicitly limits the current run in goal text.
 
 ## Supervised development
 
@@ -98,7 +117,9 @@ Approved backlog goals can declare `"dependsOn": ["earlier-goal-id"]`. The queue
 
 ## Autonomous runtime QA
 
-A runtime gate is an additive quality gate that starts a fresh local application, waits for an HTTP readiness endpoint, runs an owner-defined scenario, captures declared artifacts, and terminates the process group. It uses the same worktree, time budget, gate receipts and independent review as other checks. No browser framework is installed by the orchestrator.
+A runtime gate is an additive quality gate that starts a fresh local application on a generated loopback port, waits for an HTTP readiness endpoint, runs an owner-approved scenario, captures declared artifacts, and terminates the process group. It uses the same worktree, time budget, gate receipts and independent review as other checks. No browser framework or browser binary is installed by the orchestrator.
+
+Auto-generated Playwright gates run only the detected spec file in detected desktop/mobile projects. For that run only, a temporary config beside the project config overrides `baseURL`, disables Playwright's second `webServer`, and redirects output into the private QA directory; it is removed even if the gate fails. After the spec, the existing Playwright API visits only literal routes found in that spec at the configured projects' viewports, saves screenshots, and reports page/console errors and horizontal overflow. Cypress is detected and described, but automatic runtime setup requires a separately owner-approved `qa.start` command because Cypress has no standard `webServer` config contract. Missing CLI/browser binaries fail the gate; nothing is installed automatically.
 
 Example for a Vite application that already has Playwright configured (adapt the commands, readiness path and actual scenarios to your project):
 
@@ -129,9 +150,9 @@ Example for a Vite application that already has Playwright configured (adapt the
 - Runtime commands receive a generated loopback `AUTODEV_BASE_URL`, `HOST`, `PORT`, `NODE_ENV=test` and private `AUTODEV_QA_ARTIFACT_DIR`. Standalone start argv tokens `{host}`, `{port}`, `{baseUrl}` are substituted without shell interpolation. Startup scripts must honor the interface and fail on port conflict. The port is selected dynamically, not reserved through application startup.
 - Readiness is a bounded HTTP 2xx probe on loopback; redirects are not followed. Each gate has a fresh runtime and output directory. Commands may not daemonize; cleanup uncertainty blocks the run. POSIX is supported; runtime QA fails closed on Windows.
 - The runtime environment inherits a small toolchain allowlist, not arbitrary secret environment variables; optional `qa.env` supplies explicit fixture settings. This is process/worktree isolation, **not an OS/network sandbox**. Use trusted commands, disposable databases and mock integrations; do not use production credentials or services. Commands must bind only to loopback.
-- Browser gates must declare at least one artifact; other runtime gates may declare up to eight relative file paths. Artifacts must be nonempty regular files (up to 20 MiB each), under the private artifact directory, without symlink/hardlink escapes. Receipts store sizes and SHA-256 hashes, verified again before acceptance. A hash is provenance, **not a visual quality verdict**.
+- Browser gates must declare at least one artifact; other runtime gates may declare up to eight relative file paths. Auto-generated gates capture one screenshot per detected project/route and check horizontal overflow, page errors and console errors. Artifacts must be nonempty regular files (up to 20 MiB each), under the private artifact directory, without symlink/hardlink escapes. Receipts store sizes and SHA-256 hashes, verified again before acceptance. A screenshot or hash is provenance, **not a visual quality verdict**.
 - Optional baseline runs all configured runtime gates on the original tree before planning. Failed baseline scenarios are evidence for discovery/planning, not acceptance. Runtime gates are never cached; final acceptance requires a fresh final-stage runtime receipt for runtime verification (use `stage:"both"` for affected criteria).
-- Readiness time, elapsed scenario/lifecycle time, server log, scenario log and artifact references are in private run history and report. Never share unredacted artifacts.
+- Readiness time, elapsed scenario/lifecycle time, server log, scenario log, selected profile, tested file, project/viewports, screenshots, browser errors and overflow findings are in private run history and report. Independent image review is marked `not-performed` unless a future provider contract actually supports image input. Never share unredacted artifacts.
 - [Browser example](examples/browser-qa/) uses an existing target project's Playwright installation. It is a starting point, not comprehensive UX coverage: extend with real journeys, accessibility assertions, screenshots and video/trace capture. A reviewer must inspect relevant evidence before making visual claims.
 
 Runtime QA is optional. The target project supplies the application, scenarios, visual comparison tools and isolated test data.

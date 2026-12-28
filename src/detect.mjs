@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { discoverBrowserQA } from './browser.mjs';
 
 /** Detect suggestions only; never execute project commands during init. */
 export async function detectProject(root) {
@@ -12,7 +13,10 @@ export async function detectProject(root) {
     const declared = typeof pkg.packageManager === 'string' ? pkg.packageManager.split('@')[0] : null;
     const valid = ['npm','pnpm','yarn','bun'];
     if (managers.length > 1 || (declared && (!valid.includes(declared) || (managers.length && managers[0] !== declared)))) {
-      return { stack:'node', setup:[], checks:{task:[],final:[]}, note:'Ambiguous package-manager configuration; choose commands manually.' };
+      const browser = await discoverBrowserQA(root);
+      return { stack:'node', setup:[], checks:{task:[],final:[]},
+        ...(browser.suggested ? { qa:browser.suggested.qa, quality:{gates:browser.suggested.gates} } : {}),
+        browser, note:'Ambiguous package-manager configuration; choose package setup and project checks manually. Independently confirmed browser gates are still proposed without selecting a package manager.' };
     }
     const manager = declared || managers[0] || 'npm';
     let setup = [];
@@ -25,7 +29,20 @@ export async function detectProject(root) {
     const type = ['typecheck','type-check','check:types'].find(exists);
     const task = [type, exists('lint') ? 'lint' : null].filter(Boolean).map(s=>[manager,'run',s]);
     const final = ['test','build'].filter(exists).map(s=>[manager,'run',s]);
-    return { stack:'node', setup, checks:{task,final}, note:'Review detected scripts and dependency setup; test scripts must terminate in headless mode.' };
+    const gates = [];
+    for (const [script,profile,scope] of [
+      ['test:changed','targeted','unit'],['test:targeted','targeted','unit'],['test:component','targeted','unit'],
+      ['lint:changed','targeted','command'],['typecheck:changed','targeted','command'],
+      ['test:unit','standard','unit'],['test:affected','standard','unit'],['test:integration','standard','integration'],
+      ['lint:affected','standard','command'],['typecheck:affected','standard','command']
+    ]) if (exists(script)) gates.push({ id:'script-'+script.replace(/[^a-zA-Z0-9_-]/g,'-'), argv:[manager,'run',script], scope, stage:'both', profile });
+    const browser = await discoverBrowserQA(root);
+    const browserGates = browser.suggested?.gates || [];
+    return { stack:'node', setup, checks:{task,final},
+      ...(browser.suggested ? { qa:browser.suggested.qa } : {}),
+      ...(gates.length || browserGates.length ? {quality:{gates:[...gates,...browserGates]}} : {}),
+      browser,
+      note:'Review detected scripts and dependency setup; only explicitly named changed, affected, unit, or integration scripts receive a non-full profile. Browser setup is suggested only when existing projects, tests, routes and a loopback server command can be confirmed; no test, browser or installer is run during detection.' };
   }
   if (has('Cargo.toml')) return { stack:'rust', setup:[], checks:{task:[['cargo','check']],final:[['cargo','test']]}, note:'Review workspace, features and required toolchain.' };
   if (has('go.mod')) return { stack:'go', setup:[], checks:{task:[['go','vet','./...']],final:[['go','test','./...']]}, note:'Review build tags and integration-test requirements.' };

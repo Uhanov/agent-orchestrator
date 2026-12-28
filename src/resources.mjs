@@ -27,7 +27,7 @@ export function taskLevel(task, domains=[], paths=[]) {
   if (!task || !Array.isArray(task.acceptance) || !task.acceptance.length || task.acceptance.length>2 || (task.paths||[]).length>3 || paths.length>3) return 'medium';
   if (task.kind==='docs' && d.every(x=>['core','docs'].includes(x)) && task.acceptance.every(c=>c.scope==='inspection')) return 'low';
   // A vague or undeclared coding change is never presumed trivial.
-  if (d.includes('ui') && (task.paths?.length || /\b(css|spacing|typography|color|colour|layout|alignment|padding|margin)\b/i.test(scope)) && task.acceptance.every(c=>['inspection','browser'].includes(c.scope))) return 'low';
+  if (d.includes('ui') && ((task.paths?.length || 0) + paths.length > 0 || /\b(css|spacing|typography|color|colour|layout|alignment|padding|margin)\b/i.test(scope)) && task.acceptance.every(c=>['inspection','browser'].includes(c.scope))) return 'low';
   return 'medium';
 }
 

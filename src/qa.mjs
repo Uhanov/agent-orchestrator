@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdir, writeFile, lstat, realpath, readFile } from 'node:fs/promises';
-import { join, relative, isAbsolute } from 'node:path';
+import { mkdir, writeFile, lstat, realpath, readFile, unlink } from 'node:fs/promises';
+import { join, relative, isAbsolute, dirname, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execute, stopGroup } from './process.mjs';
 
 const reserved = new Set(['PORT','HOST','AUTODEV_BASE_URL','AUTODEV_QA_ARTIFACT_DIR','NODE_ENV']);
@@ -52,6 +54,42 @@ async function collectArtifacts(root, names, expectedBase) {
 }
 const failed = message => ({stdout:'',stderr:message,code:1,timedOut:false,overflow:false,interrupted:false});
 
+async function preparePlaywrightGate(gate, cwd) {
+  const configPath = resolve(cwd, gate.browserQa.configPath);
+  const resolvedConfig = await realpath(configPath);
+  const resolvedRoot = await realpath(cwd);
+  const fromRoot = relative(resolvedRoot, resolvedConfig);
+  if (!fromRoot || fromRoot.startsWith('..') || isAbsolute(fromRoot)) throw new Error('Playwright config path escapes the task worktree.');
+  const spec = await readFile(resolvedConfig, 'utf8');
+  if (!spec.trim()) throw new Error('Playwright config is empty.');
+  const wrapper = join(dirname(resolvedConfig), `.autodev-${randomUUID()}.config.mjs`);
+  const configUrl = pathToFileURL(resolvedConfig).href;
+  const wrapperSource = `import sourceConfig from ${JSON.stringify(configUrl)};\n`+
+    `const source = typeof sourceConfig === 'function' ? await sourceConfig() : sourceConfig;\n`+
+    `if (!source || typeof source !== 'object') throw new Error('Playwright config must export an object or factory.');\n`+
+    `const baseURL = process.env.AUTODEV_BASE_URL;\n`+
+    `const projects = Array.isArray(source.projects) ? source.projects.map(project => ({ ...project, use: { ...(project.use || {}), baseURL } })) : source.projects;\n`+
+    `export default { ...source, webServer: undefined, outputDir: process.env.AUTODEV_QA_ARTIFACT_DIR + '/playwright-output', use: { ...(source.use || {}), baseURL }, ...(projects ? { projects } : {}) };\n`;
+  await writeFile(wrapper, wrapperSource, { flag: 'wx', mode: 0o600 });
+  const argv = [...gate.argv];
+  const testCommand = argv.indexOf('test');
+  if (testCommand < 0) { await unlink(wrapper); throw new Error('Detected Playwright gate is not a Playwright test command.'); }
+  const options = ['--config', wrapper, ...gate.browserQa.projects.flatMap(project => ['--project', project.name])];
+  argv.splice(testCommand + 1, 0, ...options);
+  return { argv, wrapper };
+}
+
+async function runBrowserSmoke({ gate, cwd, directory, env, timeoutMs }) {
+  const runner = fileURLToPath(new URL('./browser-runner.mjs', import.meta.url));
+  const result = await execute([process.execPath, runner], {
+    cwd, env: { ...env, AUTODEV_BROWSER_QA_SPEC: JSON.stringify(gate.browserQa) }, timeoutMs,
+    log: join(directory, 'browser-smoke.json'), ensureGroupExit: true
+  });
+  let browser = { tool: 'playwright', viewports: gate.browserQa.projects.map(project => project.name), screenshots: [], errors: [], overflows: [], visualReview: 'not-performed' };
+  try { browser = { ...browser, ...JSON.parse(result.stdout.trim().split('\n').at(-1)) }; } catch { /* stderr and command receipt remain authoritative */ }
+  return { result, browser };
+}
+
 // Commands and environment come only from the committed owner configuration.
 // The worktree and process group isolate lifecycle, not network/OS privileges.
 export async function runRuntimeGate({gate,config,cwd,directory,timeoutMs}) {
@@ -65,6 +103,7 @@ export async function runRuntimeGate({gate,config,cwd,directory,timeoutMs}) {
   const started=Date.now();
   const substitutions={'{port}':String(port),'{host}':'127.0.0.1','{baseUrl}':runtime.url};
   const child=spawn(config.start[0],config.start.slice(1).map(a=>Object.hasOwn(substitutions,a)?substitutions[a]:a),{cwd,env,detached:true,shell:false,stdio:['ignore','pipe','pipe']});
+  let browserWrapper=null;
   let closed=false, serverError='', overflow=false, interrupted=false, output='', bytes=0;
   let result=failed('QA server did not become ready');
   const terminate=signal=>{if(child.pid) {try {process.kill(-child.pid,signal);} catch(e){if(e.code!=='ESRCH') throw e;}}};
@@ -91,7 +130,32 @@ export async function runRuntimeGate({gate,config,cwd,directory,timeoutMs}) {
       await sleep(50);
     }
     if (runtime.ready && !closed && !overflow && !interrupted && Date.now()<deadline) {
-      result=await execute(gate.argv,{cwd,env,timeoutMs:Math.max(1,deadline-Date.now()),log:join(directory,'scenario.json'),ensureGroupExit:true});
+      let argv = gate.argv;
+      if (gate.browserQa) {
+        const prepared = await preparePlaywrightGate(gate, cwd);
+        argv = prepared.argv;
+        browserWrapper = prepared.wrapper;
+      }
+      result=await execute(argv,{cwd,env,timeoutMs:Math.max(1,deadline-Date.now()),log:join(directory,'scenario.json'),ensureGroupExit:true});
+      if (gate.browserQa && !interrupted && !result.interrupted && Date.now() < deadline) {
+        try {
+          const smoke = await runBrowserSmoke({gate,cwd,directory,env,timeoutMs:Math.max(1,deadline-Date.now())});
+          runtime.browser = { ...smoke.browser, testFile: gate.browserQa.testFile, routes: gate.browserQa.routes,
+            projects: gate.browserQa.projects.map(project => project.name) };
+          if (smoke.result.code !== 0 || smoke.result.timedOut || smoke.result.overflow || smoke.result.interrupted) {
+            result = {...result,code:1,stderr:result.stderr+'\nBrowser smoke evidence failed: '+(smoke.result.stderr || smoke.result.stdout).slice(-3000)};
+          }
+          if (smoke.browser.errors?.length || smoke.browser.overflows?.length) {
+            result = {...result,code:1,stderr:result.stderr+'\nBrowser errors/overflow detected during desktop/mobile smoke.'};
+          }
+        } catch (error) {
+          runtime.browser = {tool:'playwright',viewports:gate.browserQa.projects.map(project=>project.name),screenshots:[],errors:[error instanceof Error?error.message:String(error)],overflows:[],visualReview:'not-performed'};
+          result = {...result,code:1,stderr:result.stderr+'\nBrowser smoke failed: '+runtime.browser.errors[0]};
+        }
+      } else if (gate.browserQa) {
+        runtime.browser = {tool:'playwright',testFile:gate.browserQa.testFile,projects:gate.browserQa.projects.map(project=>project.name),routes:gate.browserQa.routes,
+          screenshots:[],errors:['Browser smoke capture skipped because the scenario was interrupted or exhausted its time budget.'],overflows:[],visualReview:'not-performed'};
+      }
       if (closed || overflow || interrupted) result={...result,code:1,stderr:result.stderr+'\nQA server exited, overflowed or was interrupted during scenario.'};
     } else result=failed('QA readiness failed: '+(serverError || (closed?'server exited':overflow?'server output limit':interrupted?'interrupted':'deadline exceeded')));
   } finally {
@@ -100,6 +164,7 @@ export async function runRuntimeGate({gate,config,cwd,directory,timeoutMs}) {
       await Promise.race([done,sleep(1000)]);
       if(!closed) throw new Error('QA runtime cleanup uncertain; inspect process group before resuming.');
     } finally {
+      if (browserWrapper) await unlink(browserWrapper).catch(()=>{});
       process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal);
       await writeFile(runtime.serverLog,JSON.stringify({output,overflow,interrupted,serverError,ready:runtime.ready,exitCode:runtime.serverExitCode},null,2),{mode:0o600});
     }

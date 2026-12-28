@@ -41,7 +41,8 @@ The product is goal-driven development orchestration, not a replacement model. K
 
 ## v0.5.x — deeper QA and knowledge
 
-- Generic browser exploration, accessibility, visual comparison and screenshot/video interpretation beyond project-owned scenarios.
+- Automatic Playwright/Cypress static discovery, task-scoped desktop/mobile browser gates, screenshot/overflow/error evidence, runtime setup preview/apply, and task-aware doctor preflight (automatic gate proposals currently require one conventional root Playwright config; nested/multiple workspace configs and Cypress runtime setup remain owner-configured).
+- Generic browser exploration, accessibility assertions, visual comparison and screenshot/video interpretation beyond configured project-owned scenarios.
 - Application-specific fixture/data isolation and performance thresholds; dependency-graph impact mapping.
 - Owner-reviewed learning approval, cross-run metrics and eval suites; real project pilot.
 - Goal-level checkpoints, safe pause/cancel and budget-aware recovery.
@@ -75,6 +76,10 @@ The product is goal-driven development orchestration, not a replacement model. K
 ## v0.8 — interactive workspace
 
 - Implemented foundation: read-only `autodev doctor` checks local config validation, mandatory final-check presence and selected provider-command availability without running project checks, installers, providers or models.
+- Implemented adaptive verification: Targeted, Standard and Full profiles use risk-aware task classification, planned scope and actual changed paths. Explicit goal-text limits cap execution; unsafe caps block acceptance. Reports retain profile reasons and executed/skipped checks. Smart Setup opts new configs in while existing configs preserve their legacy mandatory gates.
+- Smart Setup recognizes explicitly named changed/targeted and unit/affected scripts as lower-profile gates; generic test/build commands remain Full.
+- Browser QA discovery distinguishes declared packages from local CLIs, tests, projects/devices/viewports, literal routes and safe loopback `webServer` commands. `setup --preview` is read-only; `setup --apply` merges only confirmed browser config/gates, preserves owner settings, is idempotent and uses the protected config as the approval record. Task preflight blocks UI/browser goals that lack approved desktop/mobile runtime coverage before any AI call.
+- Auto-generated Playwright gates use the existing bounded runtime QA lifecycle, a dynamic loopback port, per-run `baseURL` config wrapper, targeted spec/project selection, screenshot capture, overflow/page/console-error checks and hashed artifact receipts. Reports distinguish screenshot capture from independent visual review. No dependency/browser install occurs.
 - Chat-first onboarding, goals, model and provider choices, run policies and budget controls.
 - Dashboard for plan, agents, worktree status, acceptance evidence, costs, decisions, queue and logs.
 - Pause, reprioritize, respond to decisions and resume; no silent change of autonomy mode.

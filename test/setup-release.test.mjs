@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from '../src/process.mjs';
-import { DEFAULT_CONFIG, openProject, initProject, readJson, getContext } from '../src/project.mjs';
+import { DEFAULT_CONFIG, openProject, initProject, readJson, getContext, projectRoot } from '../src/project.mjs';
 import { detectProject } from '../src/detect.mjs';
 import { applyPreferences, interactiveRequest } from '../src/preferences.mjs';
 import { classify, nextVersion, planRelease, releaseMarkdown } from '../src/release.mjs';
@@ -28,6 +28,22 @@ test('detects existing npm scripts and frozen install without running commands',
   assert.deepEqual(result.checks.task,[['npm','run','type-check'],['npm','run','lint']]);
   assert.deepEqual(result.checks.final,[['npm','run','test'],['npm','run','build']]);
 });
+test('Smart Setup opts into adaptive verification and assigns only explicit focused scripts below Full',async()=>{
+  const p=await temp();
+  await writeFile(join(p,'package.json'),JSON.stringify({scripts:{'test:changed':'vitest run --changed','test:unit':'vitest run unit','lint':'eslint .','test':'vitest run','build':'vite build'}}));
+  await writeFile(join(p,'package-lock.json'),'{}');
+  const detected=await detectProject(p);
+  assert.deepEqual(detected.quality.gates.map(g=>[g.id,g.profile,g.scope]),[
+    ['script-test-changed','targeted','unit'],['script-test-unit','standard','unit']
+  ]);
+  const project=await fixtureRepo();
+  await writeFile(join(project,'package.json'),JSON.stringify({scripts:{'test:changed':'vitest run --changed',test:'vitest run'}}));
+  await writeFile(join(project,'package-lock.json'),'{}');
+  await initProject(project);
+  const config=await readJson(join(project,'.autodev/config.json'));
+  assert.deepEqual(config.verification,{mode:'adaptive'});
+  assert.equal(config.quality.gates[0].profile,'targeted');
+});
 test('does not guess between conflicting package managers or placeholder tests',async()=>{
   const p=await temp();
   await writeFile(join(p,'package.json'),JSON.stringify({scripts:{test:'echo "Error: no test specified" && exit 1'}}));
@@ -49,7 +65,7 @@ test('init generates memory files and includes them for existing configs',async(
   const p=await fixtureRepo();
   await initProject(p,'generic');
   await writeFile(join(p,'.autodev/lessons.md'),'A known failure pattern.');
-  const context=await getContext(p,['AGENTS.md']);
+  const context=await getContext(await projectRoot(p),['AGENTS.md']);
   assert.match(context,/known failure pattern/);
   assert.match(context,/architecture.md/);
   assert.equal((await readJson(join(p,'.autodev/config.json'))).checks.final.length,0);

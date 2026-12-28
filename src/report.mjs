@@ -7,6 +7,17 @@ export function renderReport(s) {
     for (const evidence of task.evidence) lines.push(`  - Evidence: ${evidenceLine(evidence)}`);
   }
   if (!s.completed.length) lines.push('- None.');
+  if (s.verification) {
+    lines.push('', '## Verification profile');
+    lines.push('- Policy: '+oneLine(s.config?.verification?.mode || 'legacy mandatory checks'));
+    lines.push('- User constraints: '+(s.verification.constraints?.length ? s.verification.constraints.map(c=>oneLine(c.kind+' '+c.profile+' ('+c.source+')')).join('; ') : 'none detected in the goal text'));
+    if (!s.verification.decisions?.length) lines.push('- No verification stage has run.');
+    for (const decision of s.verification.decisions || []) {
+      lines.push(`- ${oneLine(decision.stage)}: selected ${decision.selectedProfile}; required ${decision.requiredProfile}; maximum ${decision.maxProfile}; risk ${decision.risk}.`);
+      for (const reason of decision.reasons || []) lines.push('  - '+oneLine(reason));
+      lines.push('  - Ran: '+(decision.ran?.length ? decision.ran.join(', ') : 'none')+'; skipped: '+(decision.skipped?.length ? decision.skipped.join(', ') : 'none'));
+    }
+  }
   lines.push('', '## Findings and repair history');
   for (const incident of s.incidents || []) lines.push(`- ${oneLine(incident.kind)}: ${oneLine(incident.message)}`);
   if (!s.incidents?.length) lines.push('- No recorded gate or review rejections.');
@@ -18,10 +29,21 @@ export function renderReport(s) {
     lines.push('', '## Gate receipts');
     for (const h of s.gateHistory) {
       lines.push('- '+h.stage+' '+h.tree.slice(0,12)+' domains: '+h.domains.join(', ')+'; skipped: '+(h.skipped.join(', ') || 'none'));
+      for (const [id,reason] of Object.entries(h.skippedReasons || {})) lines.push('  - Skipped '+id+': '+oneLine(reason));
+      if (h.verification) lines.push('  - Profile: '+h.verification.selectedProfile+' (required '+h.verification.requiredProfile+', maximum '+h.verification.maxProfile+').');
       for (const c of h.checks) {
         lines.push('  - '+c.id+' ['+c.scope+']: '+(c.passed ? 'PASS' : 'FAIL')+(c.reused ? ' (reused same tree)' : '')+'; log #'+c.seq);
         if(c.runtime) {
           lines.push('    - Runtime readiness: '+(c.runtime.ready?'ready in '+c.runtime.readyMs+' ms':'not ready')+'; duration '+c.runtime.durationMs+' ms; server log: '+oneLine(c.runtime.serverLog));
+          if (c.runtime.browser) {
+            const viewports = c.runtime.browser.viewports || [];
+            lines.push('    - Browser QA: '+oneLine(c.runtime.browser.tool)+'; test: '+oneLine(c.runtime.browser.testFile)+'; projects: '+((c.runtime.browser.projects || []).join(', ') || 'not resolved'));
+            if (viewports.length) lines.push('    - Viewports: '+viewports.map(p=>oneLine(typeof p === 'string' ? p : `${p.name} ${p.width}x${p.height}`)).join(', '));
+            lines.push('    - Screenshots: '+((c.runtime.browser.screenshots || []).map(a=>oneLine(a.path || a.name)).join(', ') || 'none'));
+            if (c.runtime.browser.overflows?.length) lines.push('    - Horizontal overflow: '+c.runtime.browser.overflows.map(item=>oneLine(`${item.project} ${item.route} (${item.document}px / ${item.viewport}px)`)).join('; '));
+            if (c.runtime.browser.errors?.length) lines.push('    - Browser errors: '+c.runtime.browser.errors.map(oneLine).join('; '));
+            lines.push('    - Independent visual review: '+oneLine(c.runtime.browser.visualReview || 'not-performed'));
+          }
           for(const a of c.runtime.artifacts) lines.push('    - Artifact: '+oneLine(a.path)+' ('+a.bytes+' bytes; SHA-256 '+a.sha256+')');
         }
       }
