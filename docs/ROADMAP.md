@@ -103,3 +103,11 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Token and budget monitoring, pause, stop and resume controls, run history.
 - Integration with existing AI coding workflows through the versioned Presentation Layer event contract and authorized core commands. The extension must not duplicate scheduling, budget, verification or acceptance logic.
 - Dashboard, MCP and extension implementation remain future work.
+
+### Agent Skills Distribution (planned)
+
+- Package the existing local CLI as portable agent skills for Codex, Claude Code and Cursor, with documented installation, invocation, updates and compatibility checks.
+- Evaluate Agensi.io as an initial marketplace: verify fees, payout terms, licensing, privacy, security, local CLI/worktree/process support and update mechanics before listing.
+- Keep the MIT-licensed GitHub core free, independent and usable without marketplace accounts; distribute optional integration packages without coupling orchestration to marketplace infrastructure.
+- Evaluate free and paid distribution options with owner approval; require explicit consent for paid external tool calls, data sharing and publication. Preserve existing permission boundaries, quality gates and resource budgets.
+- Validate packaging and end-to-end execution in supported clients before publishing; do not assume marketplace-provided tools replace authenticated coding providers.
