@@ -10,6 +10,7 @@ import { validateQA } from './qa.mjs';
 import { validateQuality } from './quality.mjs';
 import { resourceConfig } from './resources.mjs';
 import { detectProject } from './detect.mjs';
+import { verificationConfig } from './verification.mjs';
 
 export const STANDARD_CONTEXT_FILES = ['AGENTS.md', '.autodev/product.md', '.autodev/rules.md', '.autodev/architecture.md', '.autodev/decisions.md', '.autodev/roadmap.md', '.autodev/regressions.md', '.autodev/lessons.md'];
 export const DEFAULT_CONFIG = {
@@ -41,6 +42,7 @@ export function validateConfig(c) {
   const paths = a => Array.isArray(a) && a.every(p => typeof p === 'string' && p.length && !isAbsolute(p) && !p.split(/[\\/]/).includes('..'));
   if (!paths(c.contextFiles) || !paths(c.protectedPaths)) throw new Error('Paths must be relative to repository root');
   validateQuality(c.quality, argv, paths);
+  verificationConfig(c.verification);
   validateQA(c.qa, argv);
   const runtimeGates = c.quality?.gates?.filter(g=>g.runtime) || [];
   if (runtimeGates.length && !c.qa) throw new Error('Runtime gates require qa configuration');
@@ -63,7 +65,7 @@ export async function initProject(path, preset) {
   const root = await projectRoot(path), dir = join(root, '.autodev');
   await mkdir(dir, { recursive: true });
   const detected = preset === 'generic' ? { setup: [], checks: { task: [], final: [] } } : await detectProject(root);
-  const config = { ...DEFAULT_CONFIG, setup: detected.setup, checks: detected.checks };
+  const config = { ...DEFAULT_CONFIG, ...(detected.quality ? { quality: detected.quality } : {}), verification: { mode: 'adaptive' }, setup: detected.setup, checks: detected.checks };
   const files = {
     'config.json': JSON.stringify(config, null, 2) + '\n',
     'product.md': '# Product specification\n\nDocument user-visible behavior, constraints, non-goals and decisions here. Existing AGENTS.md remains authoritative.\n',

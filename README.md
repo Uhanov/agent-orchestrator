@@ -61,6 +61,18 @@ Use `--project /path/to/target` from anywhere. Without an explicit goal, the hig
 
 `autodev doctor` is a read-only local preflight from the target Git project. It reports whether `.autodev/config.json` exists and passes the current validation, whether mandatory final checks are configured, and whether the selected provider command is present at its configured path or on `PATH`. It does not run setup, project checks, provider commands, or model requests. It does not determine provider authorization or available models. Exit code `0` means ready; `1` means configuration or provider readiness needs attention; `2` means the target project or config could not be inspected.
 
+### Adaptive verification
+
+Smart Setup creates new configs with `"verification": { "mode": "adaptive" }`. The orchestrator selects a profile from goal risk, planned scope, and actual changed paths:
+
+- **Targeted** runs configured targeted gates for changed components. Visual criteria need a matching browser/runtime gate or explicit review evidence; a profile name does not claim that a screenshot was inspected.
+- **Standard** includes Targeted and Standard gates, existing per-task checks such as lint and typecheck, and configured affected-module tests.
+- **Full** includes every profile's gates and all existing mandatory final checks, including legacy `checks.final` commands.
+
+Owner-defined `quality.gates` may set `"profile": "targeted"`, `"standard"`, or `"full"`; an omitted profile is treated as Full. Smart Setup only assigns lower profiles to explicitly named changed/targeted or unit/affected scripts it found in the project manifest. Generic `test` and `build` remain Full. Detection only reads scripts and does not execute them.
+
+The orchestrator reads explicit limits from goal text such as “only targeted checks” and “do not run the full regression suite”. It will not start checks above that limit. If project risk requires a higher profile, the report records required and selected profiles, reasons, executed and skipped check IDs, then blocks acceptance rather than claiming full verification. Agents cannot select or lower the profile. Existing configs without adaptive mode preserve their previous mandatory full-check behavior unless the owner explicitly limits the current run in goal text.
+
 ## Supervised development
 
 Opt in when a goal is broader than a known implementation task:

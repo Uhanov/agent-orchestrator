@@ -3,6 +3,8 @@ import { validArtifactPath } from './qa.mjs';
 // Owner-configured additive gates; agent output never supplies executable commands.
 export const DOMAINS = ['core','ui','security','data','integration','release','docs'];
 export const SCOPES = ['inspection','command','unit','integration','browser','production-like','external'];
+const VERIFICATION_PROFILES = ['targeted','standard','full'];
+const profileIncludes = (gateProfile, selectedProfile) => VERIFICATION_PROFILES.indexOf(gateProfile || 'full') <= VERIFICATION_PROFILES.indexOf(selectedProfile);
 const patterns = {
   ui: /(?:^|\/)(?:components?|pages?|views?|ui|styles?|i18n|locales?|assets?)(?:\/|\.)|\.(?:vue|tsx|jsx|svelte|css|scss)$/i,
   security: /(?:^|[/._-])(?:auth|authorization|permissions?|security|secrets?|sessions?|oauth|acl)(?:[/._-]|$)/i,
@@ -20,11 +22,12 @@ export function validateQuality(q, validArgv, validPaths) {
   const ids = new Set();
   if (q.gates !== undefined && !Array.isArray(q.gates)) throw new Error('Invalid quality.gates');
   for (const g of q.gates || []) {
-    if (!g || Object.keys(g).some(k => !['id','argv','stage','scope','paths','domains','cache','runtime','artifacts'].includes(k)) ||
+    if (!g || Object.keys(g).some(k => !['id','argv','stage','scope','paths','domains','cache','runtime','artifacts','profile'].includes(k)) ||
         typeof g.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(g.id) || g.id.startsWith('legacy-') || ids.has(g.id) ||
         !validArgv(g.argv) || !['task','final','both'].includes(g.stage) || !SCOPES.slice(1).includes(g.scope) ||
         (g.paths !== undefined && (!validPaths(g.paths) || !g.paths.length)) ||
         (g.domains !== undefined && (!Array.isArray(g.domains) || !g.domains.length || g.domains.some(d => !DOMAINS.includes(d)))) ||
+        (g.profile !== undefined && !VERIFICATION_PROFILES.includes(g.profile)) ||
         (g.cache !== undefined && typeof g.cache !== 'boolean') ||
         (g.cache && !['unit','command'].includes(g.scope)) ||
         (g.runtime !== undefined && typeof g.runtime !== 'boolean') ||
@@ -35,11 +38,20 @@ export function validateQuality(q, validArgv, validPaths) {
   }
   if (q.contextByDomain !== undefined && (!q.contextByDomain || typeof q.contextByDomain !== 'object' || Array.isArray(q.contextByDomain) || Object.entries(q.contextByDomain).some(([d,p]) => !DOMAINS.includes(d) || !validPaths(p)))) throw new Error('Invalid quality.contextByDomain');
 }
-export function selectGates(config, stage, paths, domains) {
-  const mandatory = (config.checks[stage] || []).map((argv,i) => ({ id: 'legacy-'+stage+'-'+(i+1), argv, scope:'command' }));
+export function selectGates(config, stage, paths, domains, { profile = 'full', adaptive = false } = {}) {
+  const legacyProfile = stage === 'task' ? 'standard' : 'full';
+  const mandatory = (config.checks[stage] || []).map((argv,i) => ({ id: 'legacy-'+stage+'-'+(i+1), argv, scope:'command', profile:legacyProfile }));
   const candidates = (config.quality?.gates || []).filter(g => g.stage === stage || g.stage === 'both');
-  const selected = candidates.filter(g => (!g.paths || g.paths.some(p => paths.some(f => f === p || f.startsWith(p+'/')))) && (!g.domains || g.domains.some(d => domains.includes(d))));
-  return { gates:[...mandatory,...selected], skipped:candidates.filter(g => !selected.includes(g)).map(g => g.id) };
+  const legacySelected = !adaptive || profileIncludes(legacyProfile,profile);
+  const selected = candidates.filter(g => (!adaptive || profileIncludes(g.profile,profile)) && (!g.paths || g.paths.some(p => paths.some(f => f === p || f.startsWith(p+'/')))) && (!g.domains || g.domains.some(d => domains.includes(d))));
+  const skipped = [...(!legacySelected ? mandatory.map(g => g.id) : []),...candidates.filter(g => !selected.includes(g)).map(g => g.id)];
+  const skippedReasons = Object.fromEntries(skipped.map(id => {
+    const gate = [...mandatory,...candidates].find(g => g.id === id);
+    return [id,adaptive && gate && !profileIncludes(gate.profile,profile)
+      ? `Requires ${gate.profile || 'full'} verification; selected profile is ${profile}.`
+      : 'Stage, changed-path, or risk-domain scope did not match.'];
+  }));
+  return { gates:[...(legacySelected ? mandatory : []),...selected], skipped, skippedReasons };
 }
 export function criteriaFor(task, index) {
   return task.acceptance.map((c,i) => ({...c,id:'task-'+(index+1)+'-'+(i+1)}));

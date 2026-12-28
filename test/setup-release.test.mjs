@@ -28,6 +28,22 @@ test('detects existing npm scripts and frozen install without running commands',
   assert.deepEqual(result.checks.task,[['npm','run','type-check'],['npm','run','lint']]);
   assert.deepEqual(result.checks.final,[['npm','run','test'],['npm','run','build']]);
 });
+test('Smart Setup opts into adaptive verification and assigns only explicit focused scripts below Full',async()=>{
+  const p=await temp();
+  await writeFile(join(p,'package.json'),JSON.stringify({scripts:{'test:changed':'vitest run --changed','test:unit':'vitest run unit','lint':'eslint .','test':'vitest run','build':'vite build'}}));
+  await writeFile(join(p,'package-lock.json'),'{}');
+  const detected=await detectProject(p);
+  assert.deepEqual(detected.quality.gates.map(g=>[g.id,g.profile,g.scope]),[
+    ['script-test-changed','targeted','unit'],['script-test-unit','standard','unit']
+  ]);
+  const project=await fixtureRepo();
+  await writeFile(join(project,'package.json'),JSON.stringify({scripts:{'test:changed':'vitest run --changed',test:'vitest run'}}));
+  await writeFile(join(project,'package-lock.json'),'{}');
+  await initProject(project);
+  const config=await readJson(join(project,'.autodev/config.json'));
+  assert.deepEqual(config.verification,{mode:'adaptive'});
+  assert.equal(config.quality.gates[0].profile,'targeted');
+});
 test('does not guess between conflicting package managers or placeholder tests',async()=>{
   const p=await temp();
   await writeFile(join(p,'package.json'),JSON.stringify({scripts:{test:'echo "Error: no test specified" && exit 1'}}));

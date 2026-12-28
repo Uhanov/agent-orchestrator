@@ -8,6 +8,7 @@ import { git, execute, passed } from '../src/process.mjs';
 import { initProject, openProject, readJson, validateConfig, DEFAULT_CONFIG, selectGoal, listRuns } from '../src/project.mjs';
 import { startRun, resumeRun, protectedChanges } from '../src/engine.mjs';
 import { usageFor, validateResponse } from '../src/roles.mjs';
+import { renderReport } from '../src/report.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
 const root = await mkdtemp(join(tmpdir(), 'autodev-test-'));
@@ -67,6 +68,24 @@ test('final check failure creates bounded repair task', async () => {
   const p = await setup('repair', c => ({ ...c, checks:{task:[],final:[check]} }));
   const s = await startRun(p,'Fix feature');
   assert.equal(s.status,'ready',s.question); assert.equal(s.completed.length,2);
+});
+test('full-risk goal with a user no-full constraint skips full checks and blocks acceptance', async()=>{
+  const marker=join(root,'full-verification-was-run');
+  const fullCheck=[process.execPath,'-e',`require('node:fs').writeFileSync(${JSON.stringify(marker)},'ran')`];
+  const p=await setup('happy',c=>({...c,verification:{mode:'adaptive'},checks:{task:[check],final:[fullCheck]}}));
+  const s=await startRun(p,'Fix authentication permissions without the full regression test suite');
+  assert.equal(s.status,'blocked');
+  assert.match(s.question,/Required full verification exceeds the user-authorized standard limit/);
+  assert.equal(s.verification.decisions.at(-1).requiredProfile,'full');
+  assert.equal(s.verification.decisions.at(-1).selectedProfile,'standard');
+  const final=s.gateHistory.findLast(h=>h.stage==='final');
+  assert.ok(final.skipped.includes('legacy-final-1'));
+  assert.ok(final.skippedReasons['legacy-final-1']);
+  const report=renderReport(s);
+  assert.match(report,/## Verification profile/);
+  assert.match(report,/selected standard; required full/);
+  assert.match(report,/legacy-final-1/);
+  await assert.rejects(readFile(marker),{code:'ENOENT'});
 });
 test('repeated failure blocks without committing failed task', async () => {
   const p = await setup('always-fail');

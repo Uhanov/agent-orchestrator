@@ -11,6 +11,7 @@ import { supervisionConfig, verifyFindings, validateExtension } from './supervis
 import { chooseWave, assertPathScope, makePatch, applyPatch } from './scheduler.mjs';
 import { applyPreferences } from './preferences.mjs';
 import { resourceConfig, route, createResourceState, recordCall, rejectCandidate, repeatedCandidate, recordAdvisories, compactReceipts, resourcePrompt } from './resources.mjs';
+import { selectVerificationProfile, profileIncludes, parseVerificationConstraints } from './verification.mjs';
 
 class Blocked extends Error {}
 const assert = (condition, message) => { if (!condition) throw new Blocked(message); };
@@ -157,8 +158,22 @@ function session(project, state) {
       i.resolutionEvidence = review.evidence;
     }
   }
-  function recordGates(stage, tree, domains, skipped, checks) {
-    state.gateHistory.push({stage,tree,domains,skipped,checks});
+  function recordGates(stage, tree, domains, skipped, checks, verification, skippedReasons = {}) {
+    state.gateHistory.push({stage,tree,domains,skipped,skippedReasons,checks,...(verification ? {verification} : {})});
+    if (verification) state.verification.decisions.push({stage,tree,requiredProfile:verification.requiredProfile,selectedProfile:verification.selectedProfile,maxProfile:verification.maxProfile,risk:verification.risk,reasons:verification.reasons,constraints:verification.constraints,ran:checks.map(c=>c.id),skipped});
+  }
+  function verificationDecision(paths, domains) {
+    const decision = selectVerificationProfile(state.config,{goal:state.goal,tasks:state.tasks,paths,domains});
+    const previous = state.verification.decisions.filter(item=>item.stage!=='baseline').at(-1)?.selectedProfile;
+    const profiles = ['targeted','standard','full'];
+    if (previous && profiles.indexOf(previous) > profiles.indexOf(decision.selectedProfile)) {
+      const retained = profiles[Math.min(profiles.indexOf(previous),profiles.indexOf(decision.maxProfile))];
+      if (retained !== decision.selectedProfile) {
+        decision.selectedProfile = retained;
+        decision.reasons.push(`Verification profile retained at ${retained} after an earlier stage.`);
+      }
+    }
+    return decision;
   }
   const failEvidence = results => (resources && state.resources ? compactReceipts(results,resources) : results).filter(r => !r.passed).map(r => JSON.stringify(r)).join('\n');
   const activeWave=()=>state.parallel?.activeWave==null?null:state.parallel.waves[state.parallel.activeWave];
@@ -295,9 +310,11 @@ function session(project, state) {
         checkCandidate(state.taskIndex,tree);
         const domains = classify(current.domains,paths);
         const criteria = criteriaFor(current,state.taskIndex);
-        const {gates,skipped} = selectGates(state.config,'task',paths,domains);
+        const verification = verificationDecision(paths,domains);
+        const selection = selectGates(state.config,'task',paths,domains,{profile:verification.selectedProfile,adaptive:verification.policy==='adaptive'||verification.constraints.length>0});
+        const {gates,skipped} = selection;
         const checks = await commands('task', gates, tree);
-        recordGates('task',tree,domains,skipped,checks);
+        recordGates('task',tree,domains,skipped,checks,verification,selection.skippedReasons);
         await assertSnapshot(state, tree);
         if (checks.some(r => !r.passed)) {
           state.feedback = 'Required check failed. Fix root cause without weakening tests. ' + failEvidence(checks);
@@ -355,11 +372,14 @@ function session(project, state) {
     const tree = await git(state.worktree, 'write-tree');
     checkCandidate(null,tree);
     const domains = classify(state.tasks.flatMap(t => t.domains),baseDiff);
-    const {gates,skipped} = selectGates(state.config,'final',baseDiff,domains);
+    const verification = verificationDecision(baseDiff,domains);
+    const selection = selectGates(state.config,'final',baseDiff,domains,{profile:verification.selectedProfile,adaptive:verification.policy==='adaptive'||verification.constraints.length>0});
+    const {gates,skipped} = selection;
     const checks = await commands('final', gates, tree);
-    recordGates('final',tree,domains,skipped,checks);
+    recordGates('final',tree,domains,skipped,checks,verification,selection.skippedReasons);
     await assertSnapshot(state, tree);
     if (checks.some(r => !r.passed)) { const message='Final check failed: ' + failEvidence(checks); await incident('final-check',message,tree,domains,checks); return message; }
+    assert(!verification.blocked,verification.blockReason);
     const criteria = finalCriteria(state);
     const receipts = [...new Map([...state.gateHistory.filter(h => h.stage === 'task' && h.tree === tree).flatMap(h => h.checks.filter(c => c.passed && !c.runtime)), ...checks].map(c => [c.id,c])).values()];
     assert(criteria.every(c => c.scope === 'inspection' || receipts.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable on final tree; configure an applicable final gate.');
@@ -378,7 +398,7 @@ function session(project, state) {
     state.finalEvidence = review.evidence;
     return null;
   }
-  const gateCatalog = () => ({legacy:state.config.checks,adaptive:state.config.quality?.gates || [],contextByDomain:state.config.quality?.contextByDomain || {}});
+  const gateCatalog = () => ({legacy:state.config.checks,adaptive:state.config.quality?.gates || [],verification:{policy:state.config.verification?.mode || 'legacy-mandatory',profiles:['targeted','standard','full'],userConstraints:state.verification.constraints,selectionOwner:'orchestrator',selectionRules:'Orchestrator selects and may raise the profile using risk, planned scope, and actual changed paths. Agents cannot lower, relabel, or omit mandatory checks.'},contextByDomain:state.config.quality?.contextByDomain || {}});
   function baselineEvidence() {
     return state.gateHistory.filter(h=>h.stage==='baseline').flatMap(h=>h.checks);
   }
@@ -389,10 +409,15 @@ function session(project, state) {
     await assertBranch(state);
     assert(await clean(state.worktree), 'QA baseline requires a clean candidate.');
     const tree=await git(state.worktree,'write-tree');
-    const gates=state.config.quality.gates.filter(g=>g.runtime);
+    const domains=classify(state.goal.domains || []);
+    const verification=verificationDecision([],domains);
+    const allRuntime=state.config.quality.gates.filter(g=>g.runtime);
+    const profileAware=verification.policy==='adaptive'||verification.constraints.length>0;
+    const gates=allRuntime.filter(g=>!profileAware||profileIncludes(g.profile,verification.selectedProfile));
+    const skipped=allRuntime.filter(g=>!gates.includes(g)).map(g=>g.id);
     const checks=await commands('baseline',gates,tree);
     await assertSnapshot(state,tree);
-    recordGates('baseline',tree,[],[],checks);
+    recordGates('baseline',tree,domains,skipped,checks,verification,Object.fromEntries(skipped.map(id=>[id,`Requires full or higher-profile verification; selected profile is ${verification.selectedProfile}.`])));
     state.qaBaselineDone=true;
     await save();
   }
@@ -516,6 +541,7 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
       status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
+    state.verification={constraints:parseVerificationConstraints([goal.title,...goal.acceptance].join('\n')).constraints,decisions:[]};
     if(config.resources) state.resources=createResourceState(await listRuns(project),resourceConfig(config.resources));
     if (config.parallel) state.parallel={waves:[],activeWave:null,disabled:false};
     if (supervise) state.supervision = {limits:supervisionConfig(config.supervision),discoveryDone:false,findings:[],decisions:[],replans:0,pending:false};
@@ -529,6 +555,7 @@ export async function resumeRun(project, id, answer) {
   try {
     const state = await readJson(join(runDir(project, id), 'state.json'));
     assert(state.version === 2, 'Older run state cannot be resumed safely; start a new run from a validated commit.');
+    state.verification ??= {constraints:parseVerificationConstraints([state.goal.title,...state.goal.acceptance].join('\n')).constraints,decisions:[]};
     assert(state.status !== 'ready', 'Run already accepted.');
     assert(!state.resources?.stop,state.resources?.stop);
     assert(!state.unknownUsageCalls, 'Prior agent usage is unknown; inspect and start a new metered run from a validated commit.');

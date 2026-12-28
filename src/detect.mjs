@@ -25,7 +25,14 @@ export async function detectProject(root) {
     const type = ['typecheck','type-check','check:types'].find(exists);
     const task = [type, exists('lint') ? 'lint' : null].filter(Boolean).map(s=>[manager,'run',s]);
     const final = ['test','build'].filter(exists).map(s=>[manager,'run',s]);
-    return { stack:'node', setup, checks:{task,final}, note:'Review detected scripts and dependency setup; test scripts must terminate in headless mode.' };
+    const gates = [];
+    for (const [script,profile,scope] of [
+      ['test:changed','targeted','unit'],['test:targeted','targeted','unit'],['test:component','targeted','unit'],
+      ['lint:changed','targeted','command'],['typecheck:changed','targeted','command'],
+      ['test:unit','standard','unit'],['test:affected','standard','unit'],['test:integration','standard','integration'],
+      ['lint:affected','standard','command'],['typecheck:affected','standard','command']
+    ]) if (exists(script)) gates.push({ id:'script-'+script.replace(/[^a-zA-Z0-9_-]/g,'-'), argv:[manager,'run',script], scope, stage:'both', profile });
+    return { stack:'node', setup, checks:{task,final}, ...(gates.length ? {quality:{gates}} : {}), note:'Review detected scripts and dependency setup; only explicitly named changed, affected, unit, or integration scripts receive a non-full profile. Test scripts must terminate in headless mode.' };
   }
   if (has('Cargo.toml')) return { stack:'rust', setup:[], checks:{task:[['cargo','check']],final:[['cargo','test']]}, note:'Review workspace, features and required toolchain.' };
   if (has('go.mod')) return { stack:'go', setup:[], checks:{task:[['go','vet','./...']],final:[['go','test','./...']]}, note:'Review build tags and integration-test requirements.' };
