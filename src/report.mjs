@@ -28,11 +28,12 @@ export function renderReport(s) {
   if (s.gateHistory?.length) {
     lines.push('', '## Gate receipts');
     for (const h of s.gateHistory) {
-      lines.push('- '+h.stage+' '+h.tree.slice(0,12)+' domains: '+h.domains.join(', ')+'; skipped: '+(h.skipped.join(', ') || 'none'));
+      lines.push('- '+h.stage+' '+(h.tree || '').slice(0,12)+' domains: '+h.domains.join(', ')+'; skipped: '+(h.skipped.join(', ') || 'none'));
       for (const [id,reason] of Object.entries(h.skippedReasons || {})) lines.push('  - Skipped '+id+': '+oneLine(reason));
       if (h.verification) lines.push('  - Profile: '+h.verification.selectedProfile+' (required '+h.verification.requiredProfile+', maximum '+h.verification.maxProfile+').');
       for (const c of h.checks) {
         lines.push('  - '+c.id+' ['+c.scope+']: '+(c.passed ? 'PASS' : 'FAIL')+(c.reused ? ' (reused same tree)' : '')+'; log #'+c.seq);
+        if (c.argv) lines.push('    - Command: '+oneLine(JSON.stringify(c.argv)));
         if(c.runtime) {
           lines.push('    - Runtime readiness: '+(c.runtime.ready?'ready in '+c.runtime.readyMs+' ms':'not ready')+'; duration '+c.runtime.durationMs+' ms; server log: '+oneLine(c.runtime.serverLog));
           if (c.runtime.browser) {

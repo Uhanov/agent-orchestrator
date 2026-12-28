@@ -68,6 +68,8 @@ function session(project, state) {
       if(role==='reviewer') prompt+='\nReturn advisories separately (at most 20 short optional suggestions). Findings are only mandatory defects or missing evidence; do not hide any mandatory defect in advisories. Pass still requires every mandatory criterion verified and zero findings.';
       telemetry={n,role,taskIndex,...selected,promptChars:prompt.length};
     } else prompt=rolePrompt(role,params);
+    const policy = selectVerificationProfile(config,{goal:state.goal,tasks:state.tasks,domains:params.domains});
+    prompt += '\nVerification is controlled by the orchestrator. Do not execute any project verification commands yourself. The orchestrator runs only the owner-configured gates permitted by the selected profile. Maximum profile: '+policy.maxProfile+'.';
     const started=Date.now();
     const res=await callProvider({role,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
       prompt,resourceReview:!!telemetry,ensureGroupExit:cwd!==state.worktree,timeoutMs:Math.min(remaining(),state.config.limits.commandTimeoutSeconds*1000)});
@@ -312,7 +314,7 @@ function session(project, state) {
         const domains = classify(current.domains,paths);
         const criteria = criteriaFor(current,state.taskIndex);
         const verification = verificationDecision(paths,domains);
-        const selection = selectGates(state.config,'task',paths,domains,{profile:verification.selectedProfile,adaptive:verification.policy==='adaptive'||verification.constraints.length>0});
+        const selection = selectGates(state.config,'task',paths,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0});
         const {gates,skipped} = selection;
         const checks = await commands('task', gates, tree);
         recordGates('task',tree,domains,skipped,checks,verification,selection.skippedReasons);
@@ -374,7 +376,7 @@ function session(project, state) {
     checkCandidate(null,tree);
     const domains = classify(state.tasks.flatMap(t => t.domains),baseDiff);
     const verification = verificationDecision(baseDiff,domains);
-    const selection = selectGates(state.config,'final',baseDiff,domains,{profile:verification.selectedProfile,adaptive:verification.policy==='adaptive'||verification.constraints.length>0});
+    const selection = selectGates(state.config,'final',baseDiff,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0});
     const {gates,skipped} = selection;
     const checks = await commands('final', gates, tree);
     recordGates('final',tree,domains,skipped,checks,verification,selection.skippedReasons);
@@ -413,7 +415,7 @@ function session(project, state) {
     const domains=classify(state.goal.domains || []);
     const verification=verificationDecision([],domains);
     const allRuntime=state.config.quality.gates.filter(g=>g.runtime);
-    const profileAware=verification.policy==='adaptive'||verification.constraints.length>0;
+    const profileAware=verification.policy!=='legacy-mandatory'||verification.constraints.length>0;
     const gates=allRuntime.filter(g=>!profileAware||profileIncludes(g.profile,verification.selectedProfile));
     const skipped=allRuntime.filter(g=>!gates.includes(g)).map(g=>g.id);
     const checks=await commands('baseline',gates,tree);
@@ -472,6 +474,13 @@ function session(project, state) {
       state.question = null;
       await save();
       await assertBranch(state);
+      const policy = verificationDecision([],classify(state.goal.domains || []));
+      state.verification.constraints = policy.constraints;
+      if (policy.conflict) {
+        recordGates('preflight',null,[],[],[],policy);
+        await save();
+        throw new Blocked('Conflicting owner verification constraints: full verification is required but prohibited by the maximum profile.');
+      }
       if (!state.setupDone) {
         state.phase = 'setup';
         await save();

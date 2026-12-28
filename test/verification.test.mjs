@@ -64,3 +64,35 @@ test('profile selection includes lower-tier gates and records gates skipped abov
   assert.match(result.skippedReasons['full-suite'],/Requires full/);
   assert.equal(selectGates(config,'final',['src/view.ts'],['core']).gates.length,4);
 });
+
+
+test('negated requests do not introduce a Full minimum', () => {
+  for (const text of ['do not run the full regression suite', "don't execute the full test suite", 'never perform the complete regression suite', 'не запускай полный набор тестов']) {
+    const parsed = parseVerificationConstraints(text);
+    assert.equal(parsed.fullProhibited, true, text);
+    assert.equal(parsed.fullRequested, false, text);
+  }
+  assert.equal(parseVerificationConstraints('Run the full regression suite').fullRequested, true);
+  assert.equal(parseVerificationConstraints('Do not run the full regression suite; execute the full test suite').fullRequested, true);
+});
+
+test('structured targeted and full modes select owner-configured gates and detect conflicts', () => {
+  const config = {...adaptive, verification:{mode:'targeted'}, quality:{gates:[
+    {id:'focused',argv:['npm','run','test:changed'],stage:'both',scope:'unit',profile:'targeted'},
+    {id:'standard',argv:['npm','run','test:unit'],stage:'both',scope:'unit',profile:'standard'},
+    {id:'full',argv:['npm','test'],stage:'final',scope:'unit',profile:'full'}
+  ]}};
+  validateConfig(config);
+  const goal = {title:'Adjust UI spacing',acceptance:['Layout remains correct']};
+  const targeted = selectVerificationProfile(config,{goal,domains:['ui']});
+  assert.equal(targeted.selectedProfile,'targeted');
+  assert.equal(targeted.conflict,false);
+  assert.deepEqual(selectGates(config,'final',[],['ui'],{profile:targeted.selectedProfile,adaptive:true}).gates.map(g=>g.id),['focused']);
+  const fullConfig = {...config,verification:{mode:'full'}};
+  validateConfig(fullConfig);
+  const full=selectVerificationProfile(fullConfig,{goal});
+  assert.equal(full.selectedProfile,'full');
+  assert.equal(full.conflict,false);
+  assert.equal(selectVerificationProfile(fullConfig,{goal:{title:'Do not run the full regression suite'}}).conflict,true);
+  assert.equal(selectVerificationProfile(config,{goal:{title:'Run the full regression suite'}}).conflict,true);
+});

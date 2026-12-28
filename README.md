@@ -374,3 +374,7 @@ npm test
 Contributions welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 MIT License.
+
+### Explicit verification policy
+
+Set `verification.mode` in the owner-controlled `.autodev/config.json` to `targeted`, `full`, or `adaptive`. `targeted` caps verification at gates explicitly marked with `profile: "targeted"`. `full` requires full verification, subject to owner constraints. `adaptive` retains risk-based selection. Existing configurations without the field retain legacy mandatory checks. A conflicting explicit request and configured limit blocks before agent calls. If risk requires a higher profile than authorized, acceptance remains blocked. Only the orchestrator selects and executes verification gates; agent prompts prohibit independent verification commands. This is a role instruction under the existing provider sandbox, not an OS command allowlist. Reports include profile decisions, reasons, and executed command arguments.
