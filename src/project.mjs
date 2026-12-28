@@ -65,7 +65,7 @@ export async function initProject(path, preset) {
   const root = await projectRoot(path), dir = join(root, '.autodev');
   await mkdir(dir, { recursive: true });
   const detected = preset === 'generic' ? { setup: [], checks: { task: [], final: [] } } : await detectProject(root);
-  const config = { ...DEFAULT_CONFIG, ...(detected.quality ? { quality: detected.quality } : {}), verification: { mode: 'adaptive' }, setup: detected.setup, checks: detected.checks };
+  const config = { ...DEFAULT_CONFIG, ...(detected.quality ? { quality: detected.quality } : {}), ...(detected.qa ? { qa: detected.qa } : {}), verification: { mode: 'adaptive' }, setup: detected.setup, checks: detected.checks };
   const files = {
     'config.json': JSON.stringify(config, null, 2) + '\n',
     'product.md': '# Product specification\n\nDocument user-visible behavior, constraints, non-goals and decisions here. Existing AGENTS.md remains authoritative.\n',

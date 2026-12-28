@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolveProviderCommand } from '../src/doctor.mjs'
+import { diagnoseProject, formatDoctorReport, resolveProviderCommand } from '../src/doctor.mjs'
 import { DEFAULT_CONFIG } from '../src/project.mjs'
 import { REQUIRED_CAPABILITIES } from '../src/providers.mjs'
 
@@ -121,4 +121,26 @@ test('provider command lookup resolves relative PATH entries from the target pro
 
   assert.ok(resolved)
   assert.equal(await realpath(resolved), await realpath(process.execPath))
+})
+
+test('doctor preflight identifies a missing UI browser gate before any project command runs', async () => {
+  const root = await project()
+  const config = validConfig(join(root, 'must-not-be-created'))
+  await writeConfig(root, config)
+  await writeFile(join(root, 'package.json'), JSON.stringify({ devDependencies: { '@playwright/test': '1.0.0' } }))
+  await writeFile(join(root, 'playwright.config.ts'), `export default { projects: [
+    { name: 'desktop', use: { browserName: 'chromium', viewport: { width: 1440, height: 900 } } },
+    { name: 'mobile', use: { browserName: 'webkit', viewport: { width: 390, height: 844 } } }
+  ], webServer: { command: 'vite --host 127.0.0.1 --port 4173', url: 'http://127.0.0.1:4173' } };`)
+  await mkdir(join(root, 'tests'), { recursive: true })
+  await writeFile(join(root, 'tests', 'home.spec.ts'), "import { test } from '@playwright/test';\ntest('home',async({page})=>page.goto('/'));" )
+  const configBefore = await readFile(join(root, '.autodev', 'config.json'), 'utf8')
+
+  const result = await diagnoseProject(root, { goal: 'Check the responsive UI on desktop and mobile' })
+
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.browser.status, 'missing-required-gate')
+  assert.match(formatDoctorReport(result), /Browser QA: MISSING REQUIRED GATE/)
+  assert.match(formatDoctorReport(result), /autodev setup --preview/)
+  assert.equal(await readFile(join(root, '.autodev', 'config.json'), 'utf8'), configBefore)
 })

@@ -8,10 +8,12 @@ import { interactiveRequest } from './preferences.mjs';
 import { planRelease, releaseMarkdown } from './release.mjs';
 import { renderReport } from './report.mjs';
 import { diagnoseProject, formatDoctorReport } from './doctor.mjs';
+import { applySetup, formatSetupReport, planSetup } from './setup.mjs';
 
 const usage = `Autodev — bounded local autonomous development
 
   autodev init [--preset auto|generic]
+  autodev setup [--preview|--apply]
   autodev doctor
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
@@ -33,7 +35,7 @@ function show(s) {
 }
 try {
   const { values, positionals } = parseArgs({ options: {
-    project: { type:'string', default: process.cwd() }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}
+    project: { type:'string', default: process.cwd() }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}, apply:{type:'boolean'}, preview:{type:'boolean'}
   }, allowPositionals: true });
   const [cmd, id, ...extra] = positionals;
   if (values.version) console.log((await readJson(new URL('../package.json',import.meta.url))).version);
@@ -47,9 +49,14 @@ try {
       console.log(files.length ? 'Created:\n' + files.join('\n') : 'Configuration already exists; no files overwritten.');
       console.log('Review/edit detected setup and check commands, then commit configuration before running.');
     } else if (cmd === 'doctor') {
-      const diagnosis = await diagnoseProject(values.project);
+      const diagnosis = await diagnoseProject(values.project, { goal: values.goal || '' });
       console.log(formatDoctorReport(diagnosis));
       process.exitCode = diagnosis.exitCode;
+    } else if (cmd === 'setup') {
+      if (values.apply && values.preview) throw new Error('Choose either --preview or --apply.');
+      const plan = values.apply ? await applySetup(values.project) : await planSetup(values.project);
+      console.log(formatSetupReport(plan, !!values.apply));
+      if (['invalid-config','invalid-proposal','missing-config'].includes(plan.status)) process.exitCode = 1;
     } else if (cmd === 'release-plan') {
       console.log(releaseMarkdown(await planRelease(await projectRoot(values.project), {current:values.current, from:values.from})));
     } else {

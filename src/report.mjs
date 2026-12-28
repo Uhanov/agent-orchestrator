@@ -35,6 +35,15 @@ export function renderReport(s) {
         lines.push('  - '+c.id+' ['+c.scope+']: '+(c.passed ? 'PASS' : 'FAIL')+(c.reused ? ' (reused same tree)' : '')+'; log #'+c.seq);
         if(c.runtime) {
           lines.push('    - Runtime readiness: '+(c.runtime.ready?'ready in '+c.runtime.readyMs+' ms':'not ready')+'; duration '+c.runtime.durationMs+' ms; server log: '+oneLine(c.runtime.serverLog));
+          if (c.runtime.browser) {
+            const viewports = c.runtime.browser.viewports || [];
+            lines.push('    - Browser QA: '+oneLine(c.runtime.browser.tool)+'; test: '+oneLine(c.runtime.browser.testFile)+'; projects: '+((c.runtime.browser.projects || []).join(', ') || 'not resolved'));
+            if (viewports.length) lines.push('    - Viewports: '+viewports.map(p=>oneLine(typeof p === 'string' ? p : `${p.name} ${p.width}x${p.height}`)).join(', '));
+            lines.push('    - Screenshots: '+((c.runtime.browser.screenshots || []).map(a=>oneLine(a.path || a.name)).join(', ') || 'none'));
+            if (c.runtime.browser.overflows?.length) lines.push('    - Horizontal overflow: '+c.runtime.browser.overflows.map(item=>oneLine(`${item.project} ${item.route} (${item.document}px / ${item.viewport}px)`)).join('; '));
+            if (c.runtime.browser.errors?.length) lines.push('    - Browser errors: '+c.runtime.browser.errors.map(oneLine).join('; '));
+            lines.push('    - Independent visual review: '+oneLine(c.runtime.browser.visualReview || 'not-performed'));
+          }
           for(const a of c.runtime.artifacts) lines.push('    - Artifact: '+oneLine(a.path)+' ('+a.bytes+' bytes; SHA-256 '+a.sha256+')');
         }
       }

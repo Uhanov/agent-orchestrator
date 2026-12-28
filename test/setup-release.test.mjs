@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from '../src/process.mjs';
-import { DEFAULT_CONFIG, openProject, initProject, readJson, getContext } from '../src/project.mjs';
+import { DEFAULT_CONFIG, openProject, initProject, readJson, getContext, projectRoot } from '../src/project.mjs';
 import { detectProject } from '../src/detect.mjs';
 import { applyPreferences, interactiveRequest } from '../src/preferences.mjs';
 import { classify, nextVersion, planRelease, releaseMarkdown } from '../src/release.mjs';
@@ -65,7 +65,7 @@ test('init generates memory files and includes them for existing configs',async(
   const p=await fixtureRepo();
   await initProject(p,'generic');
   await writeFile(join(p,'.autodev/lessons.md'),'A known failure pattern.');
-  const context=await getContext(p,['AGENTS.md']);
+  const context=await getContext(await projectRoot(p),['AGENTS.md']);
   assert.match(context,/known failure pattern/);
   assert.match(context,/architecture.md/);
   assert.equal((await readJson(join(p,'.autodev/config.json'))).checks.final.length,0);

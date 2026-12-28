@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
 import { delimiter, extname, join, posix, resolve, win32 } from 'node:path'
 import { projectRoot, validateConfig } from './project.mjs'
+import { browserTaskRequired, configuredBrowserCoverage, discoverBrowserQA } from './browser.mjs'
 
 const hasArgv = (command) =>
   Array.isArray(command) && command.length > 0 && command.every((value) => typeof value === 'string' && value.length > 0)
@@ -50,11 +51,11 @@ export async function resolveProviderCommand(command, root, env = process.env, p
   return null
 }
 
-function result({ root, configState, validation, finalChecks, provider, exitCode }) {
-  return { root, configState, validation, finalChecks, provider, exitCode }
+function result({ root, configState, validation, finalChecks, provider, browser, exitCode }) {
+  return { root, configState, validation, finalChecks, provider, browser, exitCode }
 }
 
-export async function diagnoseProject(path, { env = process.env, platform = process.platform } = {}) {
+export async function diagnoseProject(path, { env = process.env, platform = process.platform, goal = '' } = {}) {
   let root
   try {
     root = await projectRoot(path)
@@ -69,9 +70,13 @@ export async function diagnoseProject(path, { env = process.env, platform = proc
       },
       finalChecks: { status: 'unknown', count: 0 },
       provider: { name: null, status: 'not-checked', path: null },
+      browser: { status: 'unknown', tools: [], reason: 'Target project could not be inspected.' },
       exitCode: 2,
     })
   }
+  let browserDiscovery;
+  try { browserDiscovery = await discoverBrowserQA(root); }
+  catch (error) { browserDiscovery = { tools: [], error: error instanceof Error ? error.message : String(error) }; }
   const configPath = join(root, '.autodev', 'config.json')
   let contents
   try {
@@ -84,6 +89,7 @@ export async function diagnoseProject(path, { env = process.env, platform = proc
         validation: { passed: false, message: 'not run; no project config was found' },
         finalChecks: { status: 'missing', count: 0 },
         provider: { name: null, status: 'not-checked', path: null },
+        browser: { status: 'config-missing', tools: browserDiscovery.tools || [], ...(browserDiscovery.error ? { reason: browserDiscovery.error } : {}) },
         exitCode: 1,
       })
     }
@@ -93,6 +99,7 @@ export async function diagnoseProject(path, { env = process.env, platform = proc
       validation: { passed: false, message: error instanceof Error ? error.message : String(error) },
       finalChecks: { status: 'unknown', count: 0 },
       provider: { name: null, status: 'not-checked', path: null },
+      browser: { status: 'unknown', tools: browserDiscovery.tools || [], reason: 'Config could not be read.' },
       exitCode: 2,
     })
   }
@@ -107,6 +114,7 @@ export async function diagnoseProject(path, { env = process.env, platform = proc
       validation: { passed: false, message: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` },
       finalChecks: { status: 'unknown', count: 0 },
       provider: { name: null, status: 'not-checked', path: null },
+      browser: { status: 'unknown', tools: browserDiscovery.tools || [], reason: 'Config JSON is invalid.' },
       exitCode: 1,
     })
   }
@@ -131,13 +139,25 @@ export async function diagnoseProject(path, { env = process.env, platform = proc
   }
 
   const finalChecks = { status: commands.length > 0 ? 'configured' : 'missing', count: commands.length }
-  const ready = validation.passed && finalChecks.status === 'configured' && provider.status === 'available'
+  const browserCoverage = configuredBrowserCoverage(config)
+  const browserRequired = browserTaskRequired({ title: goal })
+  const browser = {
+    status: browserRequired ? browserCoverage.configured ? 'configured-runtime-unverified' : 'missing-required-gate' : browserCoverage.configured ? 'configured-runtime-unverified' : 'not-required-for-this-diagnosis',
+    required: browserRequired,
+    coverage: browserCoverage,
+    tools: browserDiscovery.tools || [],
+    ...(browserRequired && !browserCoverage.configured ? { reason: browserDiscovery.suggested
+      ? 'A browser gate is discoverable but not owner-approved in .autodev/config.json. Review `autodev setup --preview`, then apply with `autodev setup --apply`.'
+      : 'No complete desktop/mobile browser gate is configured. Review the detected tool details and configure an owner-approved runtime gate.' } : {})
+  }
+  const ready = validation.passed && finalChecks.status === 'configured' && provider.status === 'available' && (!browserRequired || browserCoverage.configured)
   return result({
     root,
     configState: 'found',
     validation,
     finalChecks,
     provider,
+    browser,
     exitCode: ready ? 0 : 1,
   })
 }
@@ -166,6 +186,23 @@ export function formatDoctorReport(diagnosis) {
     'not-checked': 'NOT CHECKED (provider command is not configured or config could not be parsed)',
   }[diagnosis.provider.status]
   const ready = diagnosis.exitCode === 0
+  const browserLines = []
+  if (diagnosis.browser) {
+    const b = diagnosis.browser
+    const status = b.status === 'configured-runtime-unverified' ? 'CONFIGURED; RUNTIME NOT PROBED' : b.status === 'missing-required-gate' ? 'MISSING REQUIRED GATE' : b.status === 'config-missing' ? 'NOT CONFIGURED (project config missing)' : b.status === 'unknown' ? 'UNKNOWN' : 'NOT REQUIRED FOR CURRENT DIAGNOSIS'
+    browserLines.push(`Browser QA: ${status}`)
+    if (b.coverage) browserLines.push(`  Configured runtime gates: ${b.coverage.gateCount}; task/final: ${b.coverage.task ? 'yes' : 'no'}/${b.coverage.final ? 'yes' : 'no'}; desktop/mobile: ${b.coverage.desktop ? 'yes' : 'no'}/${b.coverage.mobile ? 'yes' : 'no'}`)
+    for (const tool of b.tools || []) {
+      const state = tool.installed ? 'installed' : tool.declared ? 'declared, CLI unavailable locally' : 'config/specs found, dependency declaration unknown'
+      browserLines.push(`  ${tool.tool}: ${state}; config ${tool.config || 'not found'}; ${tool.tests.length} test file(s); setup proposal ${tool.setup.ready ? 'complete' : 'incomplete'}`)
+      if (tool.scripts?.length) browserLines.push(`    Scripts: ${tool.scripts.map(script => script.name).join(', ')}`)
+      browserLines.push('    Browser binary availability: NOT PROBED (doctor is read-only).')
+      if (tool.setup.reasons.length) for (const reason of tool.setup.reasons) browserLines.push(`    - ${reason}`)
+      if (tool.projects?.length) browserLines.push(`    Projects: ${tool.projects.map(project => `${project.name} (${project.type}${project.viewport ? ` ${project.viewport.width}x${project.viewport.height}` : project.device ? ` ${project.device}` : ''})`).join(', ')}`)
+      if (tool.setup.ready && !b.coverage?.configured) browserLines.push('    Preview the owner-approved config addition with `autodev setup --preview`.')
+    }
+    if (b.reason) browserLines.push(`  Action: ${b.reason}`)
+  }
   return [
     'Agent Orchestrator Doctor',
     `Project: ${diagnosis.root}`,
@@ -174,6 +211,7 @@ export function formatDoctorReport(diagnosis) {
     `Mandatory final checks: ${finalChecks}`,
     `Provider: ${providerName}`,
     `Provider command: ${providerCommand}`,
+    ...browserLines,
     'Provider authorization and model availability: NOT CHECKED (local-only diagnostic)',
     `Overall status: ${ready ? 'READY' : diagnosis.exitCode === 2 ? 'ERROR' : 'NEEDS ATTENTION'}`,
     `Exit code: ${diagnosis.exitCode}`,

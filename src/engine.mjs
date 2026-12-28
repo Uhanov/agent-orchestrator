@@ -12,6 +12,7 @@ import { chooseWave, assertPathScope, makePatch, applyPatch } from './scheduler.
 import { applyPreferences } from './preferences.mjs';
 import { resourceConfig, route, createResourceState, recordCall, rejectCandidate, repeatedCandidate, recordAdvisories, compactReceipts, resourcePrompt } from './resources.mjs';
 import { selectVerificationProfile, profileIncludes, parseVerificationConstraints } from './verification.mjs';
+import { browserTaskRequired, configuredBrowserCoverage } from './browser.mjs';
 
 class Blocked extends Error {}
 const assert = (condition, message) => { if (!condition) throw new Blocked(message); };
@@ -526,6 +527,9 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
     assert(await clean(project.root), 'Project must have a clean committed working tree. Commit config and changes first.');
     const config = applyPreferences(validateConfig(await readJson(join(project.root, '.autodev', 'config.json'))), preferences);
     const goal = await selectGoal(project, explicitGoal);
+    if (browserTaskRequired(goal) && !configuredBrowserCoverage(config).configured) {
+      throw new Error('Browser preflight blocked before agent calls: this UI/browser goal needs an owner-approved runtime gate covering desktop and mobile. Run `autodev setup --preview`, review the detected commands, then `autodev setup --apply` and commit .autodev/config.json. If no safe gate is discoverable, configure an owner-approved runtime gate first.');
+    }
     const context = await getContext(project.root, config.contextFiles);
     const base = await git(project.root, 'rev-parse', 'HEAD');
     const id = new Date().toISOString().replace(/[^0-9]/g, '').slice(0,14) + '-' + randomUUID().slice(0,8);

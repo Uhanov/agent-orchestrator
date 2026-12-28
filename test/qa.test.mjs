@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runRuntimeGate, assertRuntimeArtifacts } from '../src/qa.mjs';
@@ -75,6 +75,75 @@ test('scenario timeout is rejected and runtime is stopped',{skip:process.platfor
   const r=await run({...gate,argv:[process.execPath,'-e','setTimeout(()=>{},10000)'],artifacts:[]},qa,600);
   assert.equal(passed(r),false);
   await assert.rejects(fetch(r.runtime.url,{signal:AbortSignal.timeout(1000)}));
+});
+test('browser runtime failure removes temporary Playwright config and stops its app process',{skip:process.platform==='win32'},async()=>{
+  const project=join(root,'browser-fixture');
+  await mkdir(project,{recursive:true});
+  await writeFile(join(project,'playwright.config.mjs'),`export default { projects: [] };\n`);
+  const browserGate={id:'browser-fixture',scope:'browser',stage:'both',runtime:true,argv:['node_modules/.bin/playwright','test','tests/missing.spec.ts'],
+    artifacts:['desktop-1-1.png','mobile-2-1.png'],browserQa:{tool:'playwright',configPath:'playwright.config.mjs',testFile:'tests/missing.spec.ts',routes:['/'],projects:[
+      {name:'desktop',type:'desktop',browserName:'chromium',viewport:{width:1440,height:900}},
+      {name:'mobile',type:'mobile',browserName:'webkit',viewport:{width:390,height:844}}
+    ]}};
+  const server={...qa,start:[process.execPath,'-e',"console.log('QA_PORT='+process.env.PORT);require('http').createServer((req,res)=>res.end('healthy')).listen(Number(process.env.PORT),process.env.HOST)"]};
+  const directory=join(root,'browser-runtime-cleanup');
+  await assert.rejects(runRuntimeGate({gate:browserGate,config:server,cwd:project,directory,timeoutMs:5000}),{code:'ENOENT'});
+  const names=await readdir(project);
+  assert.equal(names.some(name=>/^\.autodev-[a-f0-9-]+\.config\.mjs$/.test(name)),false);
+  const serverLog=JSON.parse(await readFile(join(directory,'server.json'),'utf8'));
+  const port=/QA_PORT=(\d+)/.exec(serverLog.output)?.[1];
+  assert.ok(port,'server log retains the dynamically allocated port for the cleanup assertion');
+  await assert.rejects(fetch(`http://127.0.0.1:${port}`,{signal:AbortSignal.timeout(1000)}));
+});
+test('browser runtime runs desktop/mobile projects and records screenshot receipts with a mock Playwright installation',{skip:process.platform==='win32'},async()=>{
+  const project=join(root,'browser-success');
+  const binary=join(project,'node_modules','.bin','playwright');
+  const moduleDirectory=join(project,'node_modules','playwright');
+  await mkdir(join(project,'node_modules','.bin'),{recursive:true});
+  await mkdir(moduleDirectory,{recursive:true});
+  await writeFile(join(project,'package.json'),'{}');
+  await writeFile(join(project,'playwright.config.mjs'),`export default { projects: [] };\n`);
+  await writeFile(binary,`#!/usr/bin/env node\nconst fs=require('node:fs');const a=process.argv.slice(2);const i=a.indexOf('--config');if(!a.includes('test')||i<0||!fs.existsSync(a[i+1])||!a.includes('desktop')||!a.includes('mobile'))process.exit(4);console.log('mock targeted e2e passed');\n`);
+  await chmod(binary,0o755);
+  await writeFile(join(moduleDirectory,'package.json'),JSON.stringify({name:'playwright',main:'index.cjs'}));
+  await writeFile(join(moduleDirectory,'index.cjs'),`const fs=require('node:fs/promises');const engine={launch:async()=>({newContext:async()=>({newPage:async()=>({on(){},goto:async()=>({status:()=>200}),evaluate:async()=>({viewport:1440,document:1440,body:1440,horizontal:false}),screenshot:async({path})=>fs.writeFile(path,Buffer.from('mock screenshot'))}),close:async()=>{}}),close:async()=>{}})};module.exports={chromium:engine,webkit:engine,devices:{}};\n`);
+  const browserGate={id:'browser-success',scope:'browser',stage:'both',runtime:true,argv:['node_modules/.bin/playwright','test','tests/settings.spec.ts'],
+    artifacts:['desktop-1-1.png','mobile-2-1.png'],browserQa:{tool:'playwright',configPath:'playwright.config.mjs',testFile:'tests/settings.spec.ts',routes:['/settings'],projects:[
+      {name:'desktop',type:'desktop',browserName:'chromium',viewport:{width:1440,height:900}},
+      {name:'mobile',type:'mobile',browserName:'webkit',viewport:{width:390,height:844}}
+    ]}};
+  const directory=join(root,'browser-runtime-success');
+  const result=await runRuntimeGate({gate:browserGate,config:qa,cwd:project,directory,timeoutMs:5000});
+  assert.equal(passed(result),true,result.stderr);
+  assert.deepEqual(result.runtime.browser.projects,['desktop','mobile']);
+  assert.deepEqual(result.runtime.browser.viewports.map(item=>[item.width,item.height]),[[1440,900],[390,844]]);
+  assert.equal(result.runtime.browser.screenshots.length,2);
+  assert.equal(result.runtime.browser.visualReview,'not-performed');
+  assert.deepEqual(result.runtime.artifacts.map(item=>item.name),['desktop-1-1.png','mobile-2-1.png']);
+  assert.equal((await readdir(project)).some(name=>name.startsWith('.autodev-')),false);
+});
+
+test('browser runtime fails closed when the declared Playwright browser binary is unavailable',{skip:process.platform==='win32'},async()=>{
+  const project=join(root,'browser-no-binary');
+  const binary=join(project,'node_modules','.bin','playwright');
+  const moduleDirectory=join(project,'node_modules','playwright');
+  await mkdir(join(project,'node_modules','.bin'),{recursive:true});
+  await mkdir(moduleDirectory,{recursive:true});
+  await writeFile(join(project,'package.json'),'{}');
+  await writeFile(join(project,'playwright.config.mjs'),`export default { projects: [] };\n`);
+  await writeFile(binary,`#!/usr/bin/env node\nconsole.log('mock targeted e2e passed');\n`);
+  await chmod(binary,0o755);
+  await writeFile(join(moduleDirectory,'package.json'),JSON.stringify({name:'playwright',main:'index.cjs'}));
+  await writeFile(join(moduleDirectory,'index.cjs'),`module.exports={chromium:{launch:async()=>{throw new Error('browser executable missing')}}};\n`);
+  const browserGate={id:'browser-no-binary',scope:'browser',stage:'both',runtime:true,argv:['node_modules/.bin/playwright','test','tests/settings.spec.ts'],
+    artifacts:['desktop-1-1.png','mobile-2-1.png'],browserQa:{tool:'playwright',configPath:'playwright.config.mjs',testFile:'tests/settings.spec.ts',routes:['/settings'],projects:[
+      {name:'desktop',type:'desktop',browserName:'chromium',viewport:{width:1440,height:900}},
+      {name:'mobile',type:'mobile',browserName:'webkit',viewport:{width:390,height:844}}
+    ]}};
+  const result=await runRuntimeGate({gate:browserGate,config:qa,cwd:project,directory:join(root,'browser-no-binary-run'),timeoutMs:5000});
+  assert.equal(passed(result),false);
+  assert.match(result.runtime.browser.errors[0],/browser executable missing/);
+  assert.deepEqual(result.runtime.browser.screenshots,[]);
 });
 test('runtime configuration rejects cache, missing service, unsafe artifact and remote readiness',()=>{
   const c={...DEFAULT_CONFIG,checks:{task:[],final:[[process.execPath,'-e','0']]},qa,quality:{gates:[gate]}};

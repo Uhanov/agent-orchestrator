@@ -22,7 +22,7 @@ export function validateQuality(q, validArgv, validPaths) {
   const ids = new Set();
   if (q.gates !== undefined && !Array.isArray(q.gates)) throw new Error('Invalid quality.gates');
   for (const g of q.gates || []) {
-    if (!g || Object.keys(g).some(k => !['id','argv','stage','scope','paths','domains','cache','runtime','artifacts','profile'].includes(k)) ||
+    if (!g || Object.keys(g).some(k => !['id','argv','stage','scope','paths','domains','cache','runtime','artifacts','profile','browserQa'].includes(k)) ||
         typeof g.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(g.id) || g.id.startsWith('legacy-') || ids.has(g.id) ||
         !validArgv(g.argv) || !['task','final','both'].includes(g.stage) || !SCOPES.slice(1).includes(g.scope) ||
         (g.paths !== undefined && (!validPaths(g.paths) || !g.paths.length)) ||
@@ -33,17 +33,42 @@ export function validateQuality(q, validArgv, validPaths) {
         (g.runtime !== undefined && typeof g.runtime !== 'boolean') ||
         (g.runtime && (g.cache || !['browser','integration','production-like','command'].includes(g.scope))) ||
         (g.artifacts !== undefined && (!g.runtime || !Array.isArray(g.artifacts) || g.artifacts.length>8 || new Set(g.artifacts).size!==g.artifacts.length || !g.artifacts.every(validArtifactPath))) ||
-        (g.runtime && g.scope==='browser' && !g.artifacts?.length)) throw new Error('Invalid/duplicate quality gate: ' + g?.id);
+        (g.runtime && g.scope==='browser' && !g.artifacts?.length) ||
+        (g.browserQa !== undefined && !validBrowserQa(g.browserQa, validPaths)) ||
+        (g.browserQa && (!g.runtime || g.scope !== 'browser'))) throw new Error('Invalid/duplicate quality gate: ' + g?.id);
     ids.add(g.id);
   }
   if (q.contextByDomain !== undefined && (!q.contextByDomain || typeof q.contextByDomain !== 'object' || Array.isArray(q.contextByDomain) || Object.entries(q.contextByDomain).some(([d,p]) => !DOMAINS.includes(d) || !validPaths(p)))) throw new Error('Invalid quality.contextByDomain');
+}
+
+function validBrowserQa(browser, validPaths) {
+  if (!browser || typeof browser !== 'object' || Array.isArray(browser) ||
+      Object.keys(browser).some(key => !['tool','configPath','testFile','projects','routes'].includes(key)) ||
+      browser.tool !== 'playwright' || !validPaths([browser.configPath, browser.testFile]) ||
+      !Array.isArray(browser.projects) || browser.projects.length < 2 || browser.projects.length > 8 ||
+      !Array.isArray(browser.routes) || browser.routes.length < 1 || browser.routes.length > 4 ||
+      !browser.routes.every(route => typeof route === 'string' && /^\/(?!\/)[a-zA-Z0-9_./-]*$/.test(route) && !route.split('/').includes('..'))) return false;
+  const projectNames = new Set();
+  const viewTypes = new Set();
+  for (const project of browser.projects) {
+    if (!project || typeof project !== 'object' || Array.isArray(project) ||
+        Object.keys(project).some(key => !['name','type','browserName','viewport','device'].includes(key)) ||
+        typeof project.name !== 'string' || !project.name.trim() || projectNames.has(project.name) ||
+        !['desktop','mobile'].includes(project.type) || !['chromium','firefox','webkit'].includes(project.browserName) ||
+        (project.device !== undefined && (typeof project.device !== 'string' || !project.device.trim())) ||
+        (!project.device && !project.viewport) ||
+        (project.viewport !== undefined && (!project.viewport || !Number.isSafeInteger(project.viewport.width) || project.viewport.width < 1 || project.viewport.width > 10000 || !Number.isSafeInteger(project.viewport.height) || project.viewport.height < 1 || project.viewport.height > 10000))) return false;
+    projectNames.add(project.name);
+    viewTypes.add(project.type);
+  }
+  return viewTypes.has('desktop') && viewTypes.has('mobile');
 }
 export function selectGates(config, stage, paths, domains, { profile = 'full', adaptive = false } = {}) {
   const legacyProfile = stage === 'task' ? 'standard' : 'full';
   const mandatory = (config.checks[stage] || []).map((argv,i) => ({ id: 'legacy-'+stage+'-'+(i+1), argv, scope:'command', profile:legacyProfile }));
   const candidates = (config.quality?.gates || []).filter(g => g.stage === stage || g.stage === 'both');
   const legacySelected = !adaptive || profileIncludes(legacyProfile,profile);
-  const selected = candidates.filter(g => (!adaptive || profileIncludes(g.profile,profile)) && (!g.paths || g.paths.some(p => paths.some(f => f === p || f.startsWith(p+'/')))) && (!g.domains || g.domains.some(d => domains.includes(d))));
+  const selected = candidates.filter(g => (!adaptive || profileIncludes(g.profile,profile)) && gateMatchesPaths(g,paths) && (!g.domains || g.domains.some(d => domains.includes(d))));
   const skipped = [...(!legacySelected ? mandatory.map(g => g.id) : []),...candidates.filter(g => !selected.includes(g)).map(g => g.id)];
   const skippedReasons = Object.fromEntries(skipped.map(id => {
     const gate = [...mandatory,...candidates].find(g => g.id === id);
@@ -52,6 +77,25 @@ export function selectGates(config, stage, paths, domains, { profile = 'full', a
       : 'Stage, changed-path, or risk-domain scope did not match.'];
   }));
   return { gates:[...(legacySelected ? mandatory : []),...selected], skipped, skippedReasons };
+}
+
+function gateMatchesPaths(gate, paths) {
+  if (!gate.paths) {
+    if (!gate.browserQa || !paths.length) return true;
+    if (gate.browserQa.routes.includes('/')) return true;
+    const sharedUi = paths.some(path => /(?:^|\/)(?:components?|styles?|tokens?|assets?)(?:\/|\.)/i.test(path));
+    if (sharedUi) return true;
+    const identity = `${gate.browserQa.testFile.split('/').at(-1)} ${gate.browserQa.routes.join(' ')}`.toLowerCase();
+    const tokens = [...identity.matchAll(/[a-z][a-z0-9-]{2,}/g)].map(match => match[0]).filter(token => !['test','spec','page','pages','screen'].includes(token));
+    const relevant = paths.some(path => {
+      const lower = path.toLowerCase();
+      return tokens.some(token => lower.includes(token));
+    });
+    // Broad UI edits have no route-specific mapping; keep browser coverage for them.
+    const hasUiPath = paths.some(path => /(?:^|\/)(?:pages?|views?|ui)(?:\/|\.)|\.(?:vue|tsx|jsx|svelte|css|scss)$/i.test(path));
+    return relevant || !hasUiPath;
+  }
+  return gate.paths.some(path => paths.some(file => file === path || file.startsWith(path + '/')));
 }
 export function criteriaFor(task, index) {
   return task.acceptance.map((c,i) => ({...c,id:'task-'+(index+1)+'-'+(i+1)}));
