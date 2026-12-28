@@ -90,3 +90,11 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Opt-in PR workflow with external CI requirements and owner-defined merge policy.
 - Verified version and changelog generation, reviewed release notes, migration and rollback checks.
 - Package distribution, container deployment and multi-project orchestration with explicit permission boundaries.
+
+### Agent Skills Distribution (planned)
+
+- Package the existing local CLI as portable agent skills for Codex, Claude Code and Cursor, with documented installation, invocation, updates and compatibility checks.
+- Evaluate Agensi.io as an initial marketplace: verify fees, payout terms, licensing, privacy, security, local CLI/worktree/process support and update mechanics before listing.
+- Keep the MIT-licensed GitHub core free, independent and usable without marketplace accounts; distribute optional integration packages without coupling orchestration to marketplace infrastructure.
+- Evaluate free and paid distribution options with owner approval; require explicit consent for paid external tool calls, data sharing and publication. Preserve existing permission boundaries, quality gates and resource budgets.
+- Validate packaging and end-to-end execution in supported clients before publishing; do not assume marketplace-provided tools replace authenticated coding providers.
