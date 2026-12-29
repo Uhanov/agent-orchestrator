@@ -52,7 +52,8 @@ export async function resolveProviderCommand(command, root, env = process.env, p
 }
 
 function result({ root, configState, validation, finalChecks, provider, browser, exitCode }) {
-  return { root, configState, validation, finalChecks, provider, browser, exitCode }
+  return { root, configState, validation, finalChecks, provider, browser, exitCode,
+    execution: { status: 'unverified' } }
 }
 
 export async function diagnoseProject(path, { env = process.env, platform = process.platform, goal = '' } = {}) {
@@ -213,7 +214,8 @@ export function formatDoctorReport(diagnosis) {
     `Provider command: ${providerCommand}`,
     ...browserLines,
     'Provider authorization and model availability: NOT CHECKED (local-only diagnostic)',
-    `Overall status: ${ready ? 'READY' : diagnosis.exitCode === 2 ? 'ERROR' : 'NEEDS ATTENTION'}`,
+    'Execution: UNVERIFIED (candidate workspace, sandbox, provider and gates)',
+    `Overall status: ${ready ? 'CONFIGURED' : diagnosis.exitCode === 2 ? 'ERROR' : 'NEEDS ATTENTION'}`,
     `Exit code: ${diagnosis.exitCode}`,
   ].join('\n')
 }

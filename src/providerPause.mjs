@@ -1,3 +1,4 @@
+import { normalizeTasks, roleContract } from './contracts.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 // Only a terminal admission denial with no model output or tool activity is recoverable.
@@ -22,9 +23,9 @@ export function recoverableProviderPause(state, receipt, plan, invocation) {
   if (!denial || state.status !== 'blocked' || state.inFlight || state.unknownUsageCalls !== 1 ||
       state.parallel?.activeWave != null || call?.known !== false || call.n !== state.agentCalls ||
       invocation?.role !== role || invocation.cwd !== state.worktree ||
-      invocation.sandbox !== (role === 'developer' ? 'workspace-write' : 'read-only')) return null;
+      invocation.sandbox !== roleContract(role).sandbox) return null;
   if (role === 'planner' && state.phase === 'planning' && !state.tasks.length) return {...denial,role};
-  if (plan?.status !== 'ready' || !isDeepStrictEqual(plan.tasks,state.tasks) || state.completed.length !== state.taskIndex) return null;
+  if (plan?.status !== 'ready' || !isDeepStrictEqual(normalizeTasks(state.goal,plan.tasks),state.tasks) || state.completed.length !== state.taskIndex) return null;
   if (role === 'developer' && state.phase.startsWith('task:') && state.attempt >= 1 && state.taskIndex < state.tasks.length) return {...denial,role};
   if (role === 'reviewer') {
     const stage = state.phase === 'final' ? 'final' : state.phase.startsWith('task:') ? 'task' : null;

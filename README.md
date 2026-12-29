@@ -1,5 +1,8 @@
 # Agent Orchestrator
 
+**Architecture stabilization is in progress.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. The current workflow still plans and reviews tasks. Automatic Direct routing and real-provider comparisons are pending.
+
+
 **Describe an outcome. Let agents manage the development loop. Retain control of the result.**
 
 Agent Orchestrator is a dependency-free local CLI for bounded, goal-driven software development. Unlike a single coding-agent session, it coordinates planning, implementation, independent review, required checks, automatic repair, and final acceptance across a sequence of tasks.
@@ -61,6 +64,8 @@ autodev release-plan
 ```
 
 Use `--project /path/to/target` from anywhere. Without an explicit goal, the highest-priority not-yet-started approved backlog item is chosen. One run handles one goal and a bounded sequence of tasks. It does not merge or push.
+
+Doctor reports `CONFIGURED` when static prerequisites pass. Execution remains `UNVERIFIED` until there is runtime evidence.
 
 `autodev doctor` is a read-only local preflight from the target Git project. It reports config validation, mandatory final-check presence, selected provider-command availability and statically detected browser tooling. `autodev doctor --goal "..."` also checks whether a browser/runtime gate is configured for a UI/browser goal. Doctor does not run setup, tests, providers, browsers, installers or model requests, and does not claim authorization, model or browser-binary availability. Exit code `0` means the requested preflight requirements are configured; `1` means attention is needed; `2` means the target project or config could not be inspected.
 

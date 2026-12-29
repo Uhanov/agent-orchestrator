@@ -1,0 +1,6 @@
+.cart {
+  display: flex;
+  box-sizing: border-box;
+  width: 480px;
+  padding: 12px;
+}

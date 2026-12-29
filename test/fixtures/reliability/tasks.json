@@ -1,0 +1,8 @@
+{
+  "css": "Fix cart.css so the cart fills narrow screens and stays capped at 480px on desktop. Keep the 12px padding.",
+  "ui": "Disable the Checkout button in the cart component when the cart is empty. Keep it enabled with items.",
+  "logic": "Fix subtotal to multiply cents by quantity. Treat absent quantity as one and preserve zero.",
+  "modules": "Add totalWithShipping(items, shippingCents) in prices.mjs and expose total in receipt(items, shippingCents). Preserve subtotal and default shipping to zero.",
+  "targeted": "Small formatting fix in formatPrice: always show two decimal places. Only targeted checks.",
+  "recovery": "Clamp discount percentages to 0 through 100 and retain rounding to whole cents."
+}

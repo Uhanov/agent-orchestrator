@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, mkdir } from 'node:fs/promises';
+import { cp, mkdtemp, writeFile, readFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -517,4 +517,52 @@ test('CLI JSONL cancellation fails closed and legacy report stays available',asy
     else if(format==='jsonl') assert.equal(JSON.parse(formatted.stdout).state.status,'Blocked');
     else assert.match(formatted.stdout,/Agent Orchestrator/);
   }
+});
+
+test('numbered prose stays a free-text goal and needs only one planning call', async () => {
+  const project = await setup('text-contract');
+  const goal = '1. Fix feature.txt\n2. Verify the change\n3. Commit locally';
+  const state = await startRun(project, goal);
+  assert.equal(state.status, 'ready', state.question);
+  const raw = await readJson(join(project.dir,'runs',state.id,'logs','001-planner','response.json'));
+  assert.deepEqual(raw.tasks[0].goalCriteria, [1,2,3]);
+  assert.deepEqual(state.tasks[0], {...raw.tasks[0], goalCriteria: []});
+  assert.equal(state.goal.title, goal);
+  assert.deepEqual(state.agentUsage.map(call => call.role), ['planner','developer','reviewer','reviewer']);
+  assert.equal(state.completed.length, 1);
+  assert.equal(state.gateHistory.at(-1).stage, 'final');
+});
+
+const reliability = fileURLToPath(new URL('./fixtures/reliability/', import.meta.url));
+
+test('cart benchmark starts with six reproducible failing cases', async () => {
+  const cases = await readJson(join(reliability,'tasks.json'));
+  assert.equal(Object.keys(cases).length, 6);
+  for (const id of Object.keys(cases)) {
+    const result = await execute([process.execPath,join(reliability,'check.mjs'),id], {cwd:join(reliability,'cart')});
+    assert.equal(result.code, 1, id);
+    assert.match(result.stderr, /AssertionError/, id);
+  }
+});
+
+test('cart recovery preserves the normalized plan after a metered developer failure', async () => {
+  const { recovery } = await readJson(join(reliability,'tasks.json'));
+  const argv = [process.execPath,join(reliability,'check.mjs'),'recovery'];
+  const project = await setup('cart-recovery', config => ({
+    ...config, checks:{task:[],final:[argv]},
+    quality:{gates:[{id:'unit-feature',stage:'both',scope:'unit',argv}]}
+  }));
+  await cp(join(reliability,'cart'),project.root,{recursive:true});
+  await git(project.root,'add','-A');
+  await git(project.root,'commit','-m','cart fixture');
+  const failed = await startRun(project,recovery);
+  assert.equal(failed.status,'blocked');
+  assert.match(failed.question,/Agent process failed/);
+  assert.equal(failed.unknownUsageCalls,0);
+  const resumed = await resumeRun(project,failed.id,'retry same scope');
+  assert.equal(resumed.status,'ready',resumed.question);
+  assert.deepEqual(resumed.tasks,failed.tasks);
+  assert.equal(resumed.id,failed.id);
+  assert.deepEqual(resumed.agentUsage.map(c=>c.role),['planner','developer','developer','reviewer','reviewer']);
+  assert.ok(passed(await execute(argv,{cwd:resumed.worktree})));
 });

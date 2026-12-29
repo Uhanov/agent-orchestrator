@@ -6,6 +6,10 @@ const prompt = args.at(-1);
 const scenario = JSON.parse(await readFile('scenario.json','utf8')).scenario;
 const props = schema.properties;
 if (scenario === 'cancel') await new Promise(resolve=>setTimeout(resolve,10000));
+if (scenario === 'text-contract') {
+  if (props.tasks && (!prompt.includes('Plan only.') || !prompt.includes('Set goalCriteria to []'))) throw new Error('Missing planning contract');
+  if (props.summary && (!prompt.includes('Leave edits unstaged') || !prompt.includes('verification and commit are pending'))) throw new Error('Missing developer handoff');
+}
 if (scenario === 'workspace-access') {
   const expected = props.summary ? 'workspace-write' : 'read-only';
   if (await realpath(args[args.indexOf('--cd') + 1]) !== await realpath(process.cwd())) throw new Error('Wrong explicit workspace');
@@ -31,6 +35,19 @@ if (props.findings && !props.verdict) {
 } else if (props.tasks?.items?.properties?.dependsOn) {
   const task=(title,file,dependsOn=[])=>({title,description:'Set '+file+' to ok',kind:'fix',domains:[],goalCriteria:[],acceptance:[{description:file+' equals ok',scope:'inspection'}],paths:[file],dependsOn});
   result={status:'ready',question:'',tasks:[task('First','feature.txt'),task('Second',scenario==='parallel-overlap'?'feature.txt':'second.txt',scenario==='parallel-dependent'?[1]:scenario==='parallel-invalid'?[2]:[])]};
+} else if (scenario === 'cart-recovery' && props.tasks) {
+  result = {status:'ready',question:'',tasks:[{
+    title:'Clamp discounts', description:'Limit discounts to 0–100 percent.',
+    kind:'fix', domains:[], goalCriteria:[1], acceptance:[{description:'Clamp percentage and round cents',scope:'unit'}]
+  }]};
+} else if (scenario === 'cart-recovery' && props.summary) {
+  if (!prompt.includes('retry same scope')) {
+    console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}}));
+    process.exit(1);
+  }
+  const prices = await readFile('prices.mjs','utf8');
+  await writeFile('prices.mjs', prices.replace('percent / 100', 'Math.min(100, Math.max(0, percent)) / 100'));
+  result = {status:'implemented',summary:'Clamped discount',question:''};
 } else if (props.tasks) {
   result = scenario === 'decision' && !prompt.includes('approved detail') ? { status:'blocked', tasks:[], question:'Need detail?' } : { status:'ready', tasks:[{ title:'Fix feature', description:'Write the correct value', kind:scenario === 'resource-docs' ? 'docs' : 'fix', domains:scenario === 'resource-critical' ? ['security'] : scenario === 'scoped-context' ? ['ui'] : [], goalCriteria:scenario === 'omit-goal' ? [] : JSON.parse(prompt.split('Goal: ')[1].split('\nProject context:')[0]).acceptance.map((_,i)=>i+1), acceptance:[{description:'feature equals ok',scope:scenario === 'qa-feature' ? 'integration' : scenario === 'typed' || scenario === 'fake-evidence' ? 'unit' : 'inspection'}] }], question:'' };
 } else if (props.summary) {
@@ -61,5 +78,6 @@ if (props.findings && !props.verdict) {
     : { verdict:'pass', findings:[], lesson:'Check the incorrect feature value with a focused regression assertion.', evidence:JSON.parse(prompt.split('Exact criterion IDs and scopes: ')[1].split('\nGate results: ')[0]).map(c => ({id:c.id,scope:c.scope,status:'verified',details:'Read feature and tests',checkIds:c.scope === 'integration' ? ['qa-feature'] : c.scope === 'unit' ? [scenario === 'fake-evidence' ? 'invented' : 'unit-feature'] : []})) };
 }
 if(props.advisories) result.advisories=['Optional cosmetic polish'];
+if (scenario === 'text-contract' && props.tasks) result.tasks[0].goalCriteria = [1,2,3];
 await writeFile(path, JSON.stringify(result));
 if (scenario !== 'no-usage' && !(scenario==='parallel-unknown' && props.summary && prompt.includes('"title":"Second"'))) console.log(JSON.stringify({ type:'turn.completed', usage:{ input_tokens: 10, output_tokens: 5 } }));

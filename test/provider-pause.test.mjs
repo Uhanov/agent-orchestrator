@@ -29,3 +29,11 @@ test('Planner and Reviewer resume at their unfinished stages',()=>{
   assert.equal(recoverableProviderPause(reviewer,receipt,plan,{...invocation,role:'reviewer',sandbox:'read-only'}).reviewStage,'task');
   assert.equal(recoverableProviderPause({...reviewer,gateHistory:[]},receipt,plan,{...invocation,role:'reviewer',sandbox:'read-only'}),null);
 });
+
+test('admission recovery compares normalized text plans and preserves scope checks', () => {
+  const saved = {...state, goal:{acceptance:[]}, tasks:[{...task, goalCriteria:[]}]};
+  const raw = {...plan, tasks:[{...task, goalCriteria:[1,2,3]}]};
+  assert.equal(recoverableProviderPause(saved,receipt,raw,invocation)?.role,'developer');
+  assert.equal(recoverableProviderPause({...saved,goal:{acceptance:['explicit']}},receipt,raw,invocation),null);
+  assert.equal(recoverableProviderPause(saved,receipt,{...raw,tasks:[{...raw.tasks[0],paths:['other']}]},invocation),null);
+});

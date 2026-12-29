@@ -41,7 +41,7 @@ function runDoctor(root) {
   })
 }
 
-test('doctor reports a ready project without running provider or final-check commands', async () => {
+test('doctor distinguishes configuration from execution without running provider or final-check commands', async () => {
   const root = await project()
   const marker = join(root, 'must-not-be-created')
   const config = validConfig(marker)
@@ -57,7 +57,9 @@ test('doctor reports a ready project without running provider or final-check com
   assert.match(result.stdout, /Provider: Codex CLI/)
   assert.match(result.stdout, /Provider command: AVAILABLE/)
   assert.match(result.stdout, /authorization and model availability: NOT CHECKED/)
-  assert.match(result.stdout, /Overall status: READY/)
+  assert.match(result.stdout, /Overall status: CONFIGURED/)
+  assert.match(result.stdout, /Execution: UNVERIFIED/)
+  assert.doesNotMatch(result.stdout, /Overall status: READY/)
   await assert.rejects(readFile(marker), { code: 'ENOENT' })
   assert.equal(await readFile(join(root, '.autodev', 'config.json'), 'utf8'), configBefore)
 })

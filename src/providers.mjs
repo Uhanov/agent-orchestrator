@@ -1,3 +1,4 @@
+import { roleContract } from './contracts.mjs';
 import { join } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execute, passed } from './process.mjs';
@@ -19,7 +20,7 @@ export function modelFor(config,role) {
 export async function callJsonCLI({role,config,cwd,directory,prompt,timeoutMs,schema,validate}) {
   await mkdir(directory,{recursive:true,mode:0o700});
   const requestPath=join(directory,'request.json'),responsePath=join(directory,'response.json');
-  const request={version:1,role,model:modelFor(config,role)||null,sandbox:role==='developer'?'workspace-write':'read-only',
+  const request={version:1,role,model:modelFor(config,role)||null,sandbox:roleContract(role).sandbox,
     workspace:cwd,prompt,schema,responsePath,timeoutMs};
   await writeFile(requestPath,JSON.stringify(request),{mode:0o600,flag:'wx'});
   const result=await execute([...config.provider.command,'--request',requestPath],{cwd,timeoutMs,log:join(directory,'events.json'),ensureGroupExit:true});

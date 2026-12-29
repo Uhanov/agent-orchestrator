@@ -2,6 +2,48 @@
 
 The product is goal-driven development orchestration, not a replacement model. Keep the owner in control of requirements, cost, release and external actions.
 
+## Architecture Stabilization & Real-World Reliability — active priority
+
+Feature work is paused through the comparative acceptance review. Distribution, dashboard, MCP and editor integrations below are deferred. Keep the CLI, provider interfaces and existing state readable throughout migration.
+
+### Diagnosis
+
+The December 27–29 pilot sample contains 14 blocked run snapshots. Eleven stopped during planning and three during implementation. A zero-tool response claiming unavailable access cannot establish a sandbox denial. One free-text plan returned [1, 2, 3] for an empty owner criterion list, then another call produced the same kind of plan with empty references. A developer subsequently treated the orchestrator's commit responsibility as a blocker. Other runs exhausted budgets or lacked required browser evidence. This sample describes failures only and cannot establish a success rate or comparative savings.
+
+The engine currently combines admission, role dispatch, verification, recovery and persistence. Worktree location defaults to a home directory while provider access is scoped separately. Goal text and project-wide duties reach each role together. A rejected plan leaves no admitted tasks. Resume reuses admitted tasks but pins configuration and has strict evidence checks for provider pauses. Gate selection uses configured profiles and path filters. The resource monitor is optional. These boundaries explain why repeated prompting cannot establish execution readiness.
+
+### 1. Input and role contracts — implemented locally, field validation pending
+
+- Keep the original text as the outcome. Canonicalize references only when the owner supplied no numbered criteria. Preserve task evidence scopes and enforce coverage for explicit criteria. Compare the same canonical representation on admission recovery.
+- Share sandbox selection between provider requests and recovery. State each role's handoff before project context. Keep response schemas, evidence validation and final acceptance in the core.
+- Distinguish configured prerequisites from unverified execution in doctor. Establish six isolated cart cases and reproduce the metered developer failure with one plan and an explicit resume.
+
+### 2. Execution environment and admission
+
+- Resolve repository, AGENTS.md restrictions, stack, actual writable roots and candidate placement once for doctor and execution. Check existing overrides against permissions. Prove Git and candidate access inside the relevant sandbox, clean up probes and refuse uncertain operations before paid work. Never raise permissions automatically.
+- Report configuration, local access and provider execution separately. Require observed evidence for each capability. Verify nested workspaces and inaccessible home directories.
+
+### 3. Verification policy before routing
+
+- Derive a bounded set of checks from changed files, imports, existing tests and project instructions. Select only authorized commands. Distinguish full regression permission from profile risk and enforce the cap before dispatch, including baseline. Block missing mandatory evidence. Test targeted-only work with a sentinel for unwanted regression execution.
+- Bind checks, browser evidence and review to tree and policy identity. Invalidate affected receipts on an approved configuration correction and preserve unaffected checkpoints.
+
+### 4. Adaptive execution and context
+
+- Select the cheapest sufficient route deterministically, recording reasons. Direct uses one developer for bounded local work with complete machine-verifiable acceptance. Standard adds independent review. Full adds planning for broad or risky changes. Admit discovery, supervision and parallelism only with a recorded need. Retain all mandatory reviewers and gates, escalating whenever Direct cannot satisfy them.
+- Match optional local skills by task metadata and changed paths. Load selected instructions once within a context cap. Missing skills must be harmless. Measure prompt size and model usage per role.
+
+### 5. Progress and recovery
+
+- Persist completed stages in existing run state. Compare task, tree, error and receipt fingerprints before another call. Stop repeated failures without progress. Reuse plans on developer failure and support same-run recovery after validated owner changes.
+- Permit bounded Direct fallback only for classified internal failures with unchanged authorized scope, sufficient evidence and remaining budget. Never bypass denial, unknown usage, ambiguous operations, security policy or mandatory review.
+
+### 6. Paired real-provider acceptance
+
+Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved budget. Compare all six tasks with direct coding under equal conditions. Publish per-case failures, interventions, actual usage, latency and call counts. Require measurable benefit with no loss of correctness or safety before resuming feature work.
+
+## Earlier milestones and deferred plans
+
 ## v0.2 — public-ready foundation (implemented)
 
 - Local deterministic state machine, planning and independent review, bounded repair, Git worktrees and safe acceptance.
@@ -104,7 +146,7 @@ The product is goal-driven development orchestration, not a replacement model. K
 - Integration with existing AI coding workflows through the versioned Presentation Layer event contract and authorized core commands. The extension must not duplicate scheduling, budget, verification or acceptance logic.
 - Dashboard, MCP and extension implementation remain future work.
 
-### Agent Skills Distribution (planned)
+## Agent Skills Distribution (deferred)
 
 - Package the existing local CLI as portable agent skills for Codex, Claude Code and Cursor, with documented installation, invocation, updates and compatibility checks.
 - Evaluate Agensi.io as an initial marketplace: verify fees, payout terms, licensing, privacy, security, local CLI/worktree/process support and update mechanics before listing.

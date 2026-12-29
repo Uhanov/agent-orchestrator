@@ -84,6 +84,7 @@ function session(project, state, onEvent) {
   }
   async function invoke(role,params,cwd,n) {
     let config=state.config, telemetry, prompt;
+    const policy = selectVerificationProfile(config,{goal:state.goal,tasks:state.tasks,domains:params.domains});
     const compact = config.verification?.mode === 'targeted' || selectVerificationProfile(config,{goal:state.goal}).selectedProfile === 'targeted';
     // Receipts retain identifiers, commands, results and evidence paths; trim verbose logs for every role.
     params = {...params,checks:compactReceipts(params.checks,{outputChars:1500}),baseline:compactReceipts(params.baseline,{outputChars:1500})};
@@ -103,16 +104,15 @@ function session(project, state, onEvent) {
       if(role==='reviewer') prompt+='\nReturn advisories separately (at most 20 short optional suggestions). Findings are only mandatory defects or missing evidence; do not hide any mandatory defect in advisories. Pass still requires every mandatory criterion verified and zero findings.';
       telemetry={n,role,taskIndex,...selected,promptChars:prompt.length};
     } else prompt=rolePrompt(role,params);
-    const policy = selectVerificationProfile(config,{goal:state.goal,tasks:state.tasks,domains:params.domains});
-    prompt += '\nVerification is controlled by the orchestrator. Do not execute any project verification commands yourself. The orchestrator runs only the owner-configured gates permitted by the selected profile. Maximum profile: '+policy.maxProfile+'.';
-    if (compact) prompt += '\nCompact task mode: read only files directly relevant to the acceptance criteria. Start with named paths and narrow searches; read line ranges, not whole files. Avoid repository-wide exploration, history, reports and unrelated documentation. Planner: return a short implementation plan, affected paths, acceptance and risks; no architecture audit. Developer: use the current task; reviewer: inspect the scoped diff and gate evidence. Stop exploring once enough evidence exists.';
+    prompt += '\nMaximum verification profile: '+policy.maxProfile+'.';
+    if (compact) prompt += '\nRead only files relevant to this task and its acceptance. Use targeted searches and line ranges.';
     const started=Date.now();
     const model=modelFor(config,role) ?? null;
     activeCalls.set(n,{call:n,role,model:model===null?null:safeText(model),status:'Running',tokens:null});
     emit('agent.started',{call:n,role,status:'Running',model:model===null?null:safeText(model)});
     let res;
     try {
-      res=await callProvider({role,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
+      res=await callProvider({role,goal:state.goal,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
       prompt,resourceReview:!!telemetry,ensureGroupExit:cwd!==state.worktree,timeoutMs:Math.min(remaining(),state.config.limits.commandTimeoutSeconds*1000)});
     } catch(error) {
       activeCalls.delete(n);
