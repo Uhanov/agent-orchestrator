@@ -25,10 +25,12 @@ At the start of stabilization the engine combined admission, role dispatch, veri
 - Report configuration, local workspace access and execution evidence separately. The latest matching accepted run can provide historical evidence. Provider sandbox access remains unverified until demonstrated under the actual provider. Real-provider calibration is deferred to the approved pilot.
 - Reproduce inaccessible directories, changed checkout identity, interrupted operations and read-only versus writable role requirements in local fixtures. Stack-aware verification and project policy mapping continue in stage 3.
 
-### 3. Verification policy before routing
+### 3. Intelligent Verification — implemented locally, field validation pending
 
-- Derive a bounded set of checks from changed files, imports, existing tests and project instructions. Select only authorized commands. Distinguish full regression permission from profile risk and enforce the cap before dispatch, including baseline. Block missing mandatory evidence. Test targeted-only work with a sentinel for unwanted regression execution.
-- Bind checks, browser evidence and review to tree and policy identity. Invalidate affected receipts on an approved configuration correction and preserve unaffected checkpoints.
+- Discover base-commit runners, tests, configuration and project constraints. Derive focused argument arrays for Node, Vitest, Jest, pytest, Go and Cargo from authorized commands. Use imports, package and filename matches and distinguish style edits from behavior changes.
+- Enforce Targeted-only and Adaptive limits before dispatch. Full regression needs explicit permission. Preserve mandatory evidence scopes through implementation and acceptance. Report gaps and skipped gates.
+- Reuse focused results on the identical tree within one execution. Retry only the temporary failure within budget. Local fixtures include the Goal Breaker pnpm/Vitest shape and a fake-agent run with an unrelated failing test.
+- Cross-configuration reuse remains deferred to recovery work. Real-provider comparisons and full stabilization regression remain pending.
 
 ### 4. Adaptive execution and context
 

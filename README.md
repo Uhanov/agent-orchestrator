@@ -83,17 +83,24 @@ The probes run with the local orchestrator's permissions. Codex receives the can
 
 `autodev setup --apply` is the explicit owner trust action. It adds only detected QA settings and gates, preserves existing setup, checks, quality gates and user options, refuses config races, and is idempotent. It runs no project command and installs nothing. `.autodev/config.json` remains protected from task agents. Review and commit the config change before starting a run; already-approved gates are reused without a per-run approval question.
 
-### Adaptive verification
+### Intelligent verification
 
 Smart Setup creates new configs with `"verification": { "mode": "adaptive" }`. The orchestrator selects a profile from goal risk, planned scope, and actual changed paths:
 
-- **Targeted** runs configured targeted gates for changed components. Visual criteria need a matching browser/runtime gate or explicit review evidence; a profile name does not claim that a screenshot was inspected.
+- **Targeted** uses applicable configured gates and focused tests derived from approved runners. Visual criteria need a matching browser/runtime gate or explicit review evidence; a profile name does not claim that a screenshot was inspected.
 - **Standard** includes Targeted and Standard gates, existing per-task checks such as lint and typecheck, and configured affected-module tests.
 - **Full** includes every profile's gates and all existing mandatory final checks, including legacy `checks.final` commands.
 
 Owner-defined `quality.gates` may set `"profile": "targeted"`, `"standard"`, or `"full"`; an omitted profile is treated as Full. Smart Setup only assigns lower profiles to explicitly named changed/targeted or unit/affected scripts it found in the project manifest. Generic `test` and `build` remain Full. Detection only reads scripts and does not execute them.
 
-The orchestrator reads explicit limits from goal text such as “only targeted checks” and “do not run the full regression suite”. It will not start checks above that limit. If project risk requires a higher profile, the report records required and selected profiles, reasons, executed and skipped check IDs, then blocks acceptance rather than claiming full verification. Agents cannot select or lower the profile. Existing configs without adaptive mode preserve their previous mandatory full-check behavior unless the owner explicitly limits the current run in goal text.
+Use `targeted` (alias `targeted-only`) to cap a run at directly affected checks. Adaptive risk may require Full, but the engine waits for explicit permission through `verification.mode: "full"` or a direct request such as “Run the full regression suite”. Recognized restrictions in the goal, committed AGENTS.md and .autodev/rules.md take precedence. Keep machine-enforced restrictions in owner configuration. Free-text parsing recognizes common English and Russian phrases and cannot interpret every policy. Legacy configurations retain mandatory checks. Recognized broad suites and builds without permission are withheld and mandatory gaps block acceptance.
+
+The engine reads the base commit's manifest, test configurations, test paths and documentation hints. README and testing guides cannot authorize a command. An approved `checks.final` entry such as `["pnpm","run","test"]` with a literal `"test": "vitest run"` and no lifecycle hooks allows adding a tracked test path. The original suite stays off under Targeted. Shell chains, unknown wrappers, model suggestions and candidate-added entry points cannot generate gates. Existing configured commands and project test code still require owner trust.
+
+- Node test, Vitest and Jest use reverse imports, common src aliases and filename matches. Pytest uses simple imports and names. Go uses the changed package and Cargo uses matching integration test targets. Smart Setup also recognizes pytest.ini and pytest in pyproject.toml.
+- CSS and isolated Vue/Svelte style edits skip automatic functional testing. UI, API, data, configuration and infrastructure changes use the diff and risk domains. Explicit browser or responsive coverage still requires configured evidence. Discovery never provisions browsers or proposes simulations.
+- Matching is heuristic. Dynamic imports, custom aliases, large source files (over 512 KB), generated tests and cross-package dependencies can need explicit gates. Inspection cannot replace required runtime evidence. Missing tests allow implementation, with coverage gaps reported and missing mandatory evidence blocking acceptance.
+- A focused success can be reused for identical tree, gate ID, scope and argv in the same execution. Runtime evidence and legacy final checks retain freshness requirements. A temporary failure (exit 75) gets one local retry within the remaining time budget. Ambiguous execution stops verification. Agents receive receipts without successful logs.
 
 ## Supervised development
 
@@ -250,7 +257,7 @@ Extend the baseline in `.autodev/rules.md` and existing `AGENTS.md`. Quality enf
 
 The planner links owner acceptance criteria to tasks and declares the required verification scope for each criterion. A separate reviewer must provide one evidence record per criterion. The engine rejects missing, duplicate, failed or mismatched evidence and verifies references to successful orchestrator-owned gate receipts. Inspection is source review, not runtime verification. An actual successful command is necessary but does not prove that its assertions cover a requirement.
 
-Optional `quality` configuration adds targeted gates and domain context without replacing existing `checks.task` or `checks.final`. The latter always execute in their configured order. For example (adapt commands to scripts that actually exist in your project):
+Optional `quality` configuration adds targeted gates and domain context without replacing existing `checks.task` or `checks.final`. Selected commands retain their configured order. For example (adapt commands to scripts that actually exist in your project):
 
 ```json
 {
@@ -394,7 +401,7 @@ MIT License.
 
 ### Explicit verification policy
 
-Set `verification.mode` in the owner-controlled `.autodev/config.json` to `targeted`, `full`, or `adaptive`. `targeted` caps verification at gates explicitly marked with `profile: "targeted"`. `full` requires full verification, subject to owner constraints. `adaptive` retains risk-based selection. Existing configurations without the field retain legacy mandatory checks. A conflicting explicit request and configured limit blocks before agent calls. If risk requires a higher profile than authorized, acceptance remains blocked. Only the orchestrator selects and executes verification gates; agent prompts prohibit independent verification commands. This is a role instruction under the existing provider sandbox, not an OS command allowlist. Reports include profile decisions, reasons, and executed command arguments.
+Set `verification.mode` in the owner-controlled `.autodev/config.json` to `targeted`, `full`, or `adaptive`. `targeted` allows focused gates and applicable configured Targeted checks. `full` requires full verification, subject to owner constraints. `adaptive` retains risk-based selection. Existing configurations without the field retain legacy mandatory checks. A conflicting explicit request and configured limit blocks before agent calls. If risk requires a higher profile than authorized, acceptance remains blocked. Only the orchestrator selects and executes verification gates; agent prompts prohibit independent verification commands. This is a role instruction under the existing provider sandbox, not an OS command allowlist. Reports include profile decisions, reasons, and executed command arguments.
 
 ### Token accounting and compact context
 

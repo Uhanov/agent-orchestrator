@@ -44,6 +44,9 @@ export async function detectProject(root) {
       browser,
       note:'Review detected scripts and dependency setup; only explicitly named changed, affected, unit, or integration scripts receive a non-full profile. Browser setup is suggested only when existing projects, tests, routes and a loopback server command can be confirmed; no test, browser or installer is run during detection.' };
   }
+  if (has('pytest.ini') || (has('pyproject.toml') && /\bpytest\b/.test(await readFile(join(root,'pyproject.toml'),'utf8')))) {
+    return { stack:'python', setup:[], checks:{task:[],final:[['python3','-m','pytest']]}, note:'Review Python environment and pytest configuration.' };
+  }
   if (has('Cargo.toml')) return { stack:'rust', setup:[], checks:{task:[['cargo','check']],final:[['cargo','test']]}, note:'Review workspace, features and required toolchain.' };
   if (has('go.mod')) return { stack:'go', setup:[], checks:{task:[['go','vet','./...']],final:[['go','test','./...']]}, note:'Review build tags and integration-test requirements.' };
   return { stack:'generic', setup:[], checks:{task:[],final:[]}, note:'Configure explicit project commands (including Python or other toolchains) before running.' };

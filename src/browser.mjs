@@ -270,7 +270,7 @@ export async function discoverBrowserQA(root) {
 export function browserTaskRequired(goal) {
   const text = [goal?.title, ...(goal?.acceptance || []).map(item => typeof item === 'string' ? item : item?.description || '')].join('\n');
   if ((goal?.acceptance || []).some(item => item && typeof item === 'object' && item.scope === 'browser')) return true;
-  return /\b(?:ui|ux|browser|viewport|responsive|layout|screen|page|web|desktop|mobile|visual|css|component|modal|button)\b|(?:интерфейс|браузер|экран|страниц|мобильн|десктоп|верстк|визуал|кнопк|компонент|адаптив|oberfläch|bildschirm|ansicht|webseite)/i.test(text);
+  return /\b(?:browser|viewport|responsive|desktop|mobile|playwright)\b|(?:браузер|мобильн|десктоп|адаптив)/i.test(text.replace(/\b(?:no|without|skip|do not run|don't run|avoid)\s+(?:browser|playwright)\b/gi,''));
 }
 
 export function configuredBrowserCoverage(config) {

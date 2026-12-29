@@ -9,8 +9,8 @@ const patterns = {
   ui: /(?:^|\/)(?:components?|pages?|views?|ui|styles?|i18n|locales?|assets?)(?:\/|\.)|\.(?:vue|tsx|jsx|svelte|css|scss)$/i,
   security: /(?:^|[/._-])(?:auth|authorization|permissions?|security|secrets?|sessions?|oauth|acl)(?:[/._-]|$)/i,
   data: /(?:^|[/._-])(?:migrations?|schema|database|db|storage|models?|repositories)(?:[/._-]|$)/i,
-  integration: /(?:^|[/._-])(?:api|webhooks?|payments?|billing|integrations?|clients?)(?:[/._-]|$)/i,
-  release: /(?:^|[/._-])(?:docker|compose|deploy|ci|workflows|release|config|infra)(?:[/._-]|$)/i,
+  integration: /(?:^|[/._-])(?:api|routes?|controllers?|endpoints?|webhooks?|payments?|billing|integrations?|clients?)(?:[/._-]|$)/i,
+  release: /(?:^|[/._-])(?:docker(?:file)?|compose|deploy|ci|workflows|release|config|infra)(?:[/._-]|$)/i,
   docs: /(?:^|\/)docs\/|\.md$/i
 };
 export function classify(declared = [], paths = []) {

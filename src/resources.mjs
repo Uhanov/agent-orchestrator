@@ -96,7 +96,7 @@ export function recordAdvisories(s,taskIndex,tree,review) {
   }
 }
 export function compactReceipts(receipts,c) {
-  return receipts?.map(r=>({...r,output:r.passed && String(r.output||'').length>c.outputChars?'':String(r.output||'').slice(-c.outputChars)}));
+  return receipts?.map(r=>({...r,output:r.passed?'':String(r.output||'').slice(-c.outputChars)}));
 }
 export function resourcePrompt(c) {
   return '\nResource policy: use the smallest sufficient solution; stop once all mandatory acceptance, engineering, regression and safety requirements are verified. No speculative refactoring or repeated cosmetic polishing. For UI, use '+c.visualTarget+'% approximate visual similarity as the default non-pixel-perfect target ONLY when the owner has not required stricter fidelity. Never claim a numeric score without an actual configured measurement; use qualitative evidence otherwise. Accessibility, behavior, security and mandatory gates remain non-negotiable. Optional improvements are advisory backlog candidates, not grounds for repair or new tasks. Mechanical checks should use deterministic tools, not extra model calls.';

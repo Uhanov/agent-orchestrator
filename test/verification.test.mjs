@@ -14,7 +14,7 @@ test('adaptive verification maps small UI, ordinary modules and critical changes
   assert.equal(standard.selectedProfile,'standard');
   const critical = selectVerificationProfile(adaptive,{goal:{title:'Fix authentication permissions',acceptance:['Access is verified']},tasks:[{title:'Fix authorization',domains:['security'],paths:['src/auth.ts'],acceptance:[{description:'Access is verified',scope:'integration'}]}],paths:['src/auth.ts'],domains:['security']});
   assert.equal(critical.requiredProfile,'full');
-  assert.equal(critical.selectedProfile,'full');
+  assert.equal(critical.selectedProfile,'standard');
 });
 
 test('plain English and Russian goal text constrains profile selection, including conflicts',()=>{
@@ -40,7 +40,7 @@ test('expanded planned or actual scope raises the selected profile',()=>{
   const planned=selectVerificationProfile(adaptive,{goal:{title:'Small edit',acceptance:[]},tasks:Array.from({length:4},(_,i)=>({...task,title:`Task ${i+1}`}))});
   assert.equal(planned.selectedProfile,'standard');
   const changed=selectVerificationProfile(adaptive,{goal:{title:'Small edit',acceptance:[]},tasks:[task],paths:Array.from({length:13},(_,i)=>`src/module-${i}.js`)});
-  assert.equal(changed.selectedProfile,'full');
+  assert.equal(changed.selectedProfile,'standard');
 });
 
 test('legacy configurations retain full mandatory gates unless the owner explicitly limits this run',()=>{
@@ -95,4 +95,13 @@ test('structured targeted and full modes select owner-configured gates and detec
   assert.equal(full.conflict,false);
   assert.equal(selectVerificationProfile(fullConfig,{goal:{title:'Do not run the full regression suite'}}).conflict,true);
   assert.equal(selectVerificationProfile(config,{goal:{title:'Run the full regression suite'}}).conflict,true);
+});
+
+test('risk and conditional instructions never authorize a full regression',()=>{
+  for (const title of ['Do not automatically run the full suite','Run the full regression suite only when requested','Never run the full test suite','Не запускай полную регрессию']) {
+    assert.equal(selectVerificationProfile(adaptive,{goal:{title}}).fullAuthorized,false,title);
+  }
+  for (const title of ['Run the full regression suite','Выполни полную регрессию']) {
+    assert.equal(selectVerificationProfile(adaptive,{goal:{title}}).fullAuthorized,true,title);
+  }
 });

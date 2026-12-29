@@ -1,3 +1,4 @@
+import { discoverImpact, applyImpact, limitsFor, forbidden } from './impact.mjs';
 import { event, safeText } from './presentation.mjs';
 import { modelFor } from './providers.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
@@ -55,6 +56,8 @@ async function assertSnapshot(state, tree) {
 }
 
 function session(project, state, onEvent) {
+  let catalog, limits;
+  const focusedCache = new Map();
   const directory = runDir(project, state.id);
   let previousPhase, started = false;
   const activeCalls = new Map();
@@ -89,8 +92,8 @@ function session(project, state, onEvent) {
   }
   async function invoke(role,params,cwd,n) {
     let config=state.config, telemetry, prompt;
-    const policy = selectVerificationProfile(config,{goal:state.goal,tasks:state.tasks,domains:params.domains});
-    const compact = config.verification?.mode === 'targeted' || selectVerificationProfile(config,{goal:state.goal}).selectedProfile === 'targeted';
+    const policy = selectVerificationProfile(config,{rules:catalog.rules,goal:state.goal,tasks:state.tasks,domains:params.domains});
+    const compact = config.verification?.mode === 'targeted' || selectVerificationProfile(config,{rules:catalog.rules,goal:state.goal}).selectedProfile === 'targeted';
     // Receipts retain identifiers, commands, results and evidence paths; trim verbose logs for every role.
     params = {...params,checks:compactReceipts(params.checks,{outputChars:1500}),baseline:compactReceipts(params.baseline,{outputChars:1500})};
     if (compact && role === 'reviewer' && params.final && params.task?.completed) {
@@ -189,28 +192,39 @@ function session(project, state, onEvent) {
     const results = [];
     try {
       for (const gate of list) {
-        budget();
         const {argv,id,scope} = Array.isArray(gate) ? {argv:gate} : gate;
         const key = JSON.stringify([tree,id,argv,scope]);
-        if (kind === 'task' && gate.cache && state.gateCache[key]) {
+        const reusable = gate.dynamic || (gate.cache && verification?.policy !== 'legacy-mandatory' && !gate.runtime);
+        const cached = reusable ? focusedCache.get(key) : kind === 'task' && gate.cache && state.gateCache[key];
+        if (cached) {
           await assertSnapshot(workspace, tree);
-          results.push({...state.gateCache[key], reused:true});
+          results.push({...cached, reused:true});
           continue;
         }
-        const seq = ++state.commandCount;
-        state.inFlight = kind;
-        await save();
-        const timeoutMs = Math.min(remaining(), state.config.limits.commandTimeoutSeconds * 1000);
-        const logName = String(seq).padStart(3,'0') + '-check-' + kind;
-        const result = gate.runtime
-          ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
-          : await execute(argv,{cwd:workspace.worktree,timeoutMs,log:join(directory,'logs',logName+'.json')});
-        if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
-        state.inFlight = null;
-        await save();
-        if (tree) await assertSnapshot(workspace, tree);
+        let seq, result;
+        for (let attempt=0; attempt<2; attempt++) {
+          budget();
+          seq = ++state.commandCount;
+          state.inFlight = kind;
+          await save();
+          const timeoutMs = Math.min(remaining(), state.config.limits.commandTimeoutSeconds * 1000);
+          const logName = String(seq).padStart(3,'0') + '-check-' + kind;
+          result = gate.runtime
+            ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
+            : await execute(argv,{cwd:workspace.worktree,timeoutMs,log:join(directory,'logs',logName+'.json')});
+          if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
+          state.inFlight = null;
+          await save();
+          if (tree) await assertSnapshot(workspace, tree);
+          if (!tree || gate.runtime || result.code!==75 || result.timedOut || result.interrupted || result.overflow || attempt) break;
+          emit('retry.scheduled',{stage:kind,reason:'temporary verification failure'});
+          state.retryCount++;
+        }
+        if (tree && !gate.runtime) assert(result.code!==75 && result.code!==null && !result.timedOut && !result.interrupted && !result.overflow,
+          'Verification infrastructure unavailable or interrupted: '+id+' (check log '+seq+').');
         results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
-        if (kind === 'task' && gate.cache && passed(result)) state.gateCache[key] = results.at(-1);
+        if (reusable && passed(result)) focusedCache.set(key,results.at(-1));
+        else if (kind === 'task' && gate.cache && passed(result)) state.gateCache[key] = results.at(-1);
         await save();
         if (!passed(result) && kind!=='baseline') break;
       }
@@ -253,7 +267,7 @@ function session(project, state, onEvent) {
     if (verification) state.verification.decisions.push({stage,tree,requiredProfile:verification.requiredProfile,selectedProfile:verification.selectedProfile,maxProfile:verification.maxProfile,risk:verification.risk,reasons:verification.reasons,constraints:verification.constraints,ran:checks.map(c=>c.id),skipped});
   }
   function verificationDecision(paths, domains) {
-    const decision = selectVerificationProfile(state.config,{goal:state.goal,tasks:state.tasks,paths,domains});
+    const decision = selectVerificationProfile(state.config,{rules:catalog.rules,goal:state.goal,tasks:state.tasks,paths,domains});
     const previous = state.verification.decisions.filter(item=>item.stage!=='baseline').at(-1)?.selectedProfile;
     const profiles = ['targeted','standard','full'];
     if (previous && profiles.indexOf(previous) > profiles.indexOf(decision.selectedProfile)) {
@@ -412,7 +426,8 @@ function session(project, state, onEvent) {
         const domains = classify(current.domains,paths);
         const criteria = criteriaFor(current,state.taskIndex);
         const verification = verificationDecision(paths,domains);
-        const selection = selectGates(state.config,'task',paths,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0});
+        const selection = await applyImpact(state.worktree,catalog,paths,verification,
+          selectGates(state.config,'task',paths,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0}),limits,tree);
         const {gates,skipped} = selection;
         if (resumeReview) assert(resumeReview.tree === tree, 'Saved review tree changed.');
         const checks = resumeReview ? state.gateHistory.at(-1).checks : await commands('task', gates, tree,state,verification);
@@ -425,6 +440,7 @@ function session(project, state, onEvent) {
           await save();
           continue;
         }
+        assert(!verification.missingGate,verification.blockReason);
         assert(criteria.every(c => c.scope === 'inspection' || checks.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable for task; configure an applicable gate.');
         await assertRuntimeArtifacts(checks);
         const review = await agent('reviewer', { goal: state.goal, context: await scopedContext(domains), domains, task: current, criteria, checks, feedback:state.feedback });
@@ -478,7 +494,8 @@ function session(project, state, onEvent) {
     checkCandidate(null,tree);
     const domains = classify(state.tasks.flatMap(t => t.domains),baseDiff);
     const verification = verificationDecision(baseDiff,domains);
-    const selection = selectGates(state.config,'final',baseDiff,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0});
+    const selection = await applyImpact(state.worktree,catalog,baseDiff,verification,
+      selectGates(state.config,'final',baseDiff,domains,{profile:verification.selectedProfile,adaptive:verification.policy!=='legacy-mandatory'||verification.constraints.length>0}),limits,tree);
     const {gates,skipped} = selection;
     const resumeReview = state.resumeReview?.stage === 'final' ? state.resumeReview : null;
     if (resumeReview) assert(resumeReview.tree === tree, 'Saved final review tree changed.');
@@ -506,7 +523,7 @@ function session(project, state, onEvent) {
     state.finalEvidence = review.evidence;
     return null;
   }
-  const gateCatalog = () => ({legacy:state.config.checks,adaptive:state.config.quality?.gates || [],verification:{policy:state.config.verification?.mode || 'legacy-mandatory',profiles:['targeted','standard','full'],userConstraints:state.verification.constraints,selectionOwner:'orchestrator',selectionRules:'Orchestrator selects and may raise the profile using risk, planned scope, and actual changed paths. Agents cannot lower, relabel, or omit mandatory checks.'},contextByDomain:state.config.quality?.contextByDomain || {}});
+  const gateCatalog = () => ({focusedRunners:[...catalog.approved.keys()],detectedTools:catalog.tools.slice(0,8),documentationHints:catalog.hints,legacy:state.config.checks,adaptive:state.config.quality?.gates || [],verification:{policy:state.config.verification?.mode || 'legacy-mandatory',profiles:['targeted','standard','full'],userConstraints:state.verification.constraints,selectionOwner:'orchestrator',selectionRules:'Orchestrator selects and may raise the profile using risk, planned scope, and actual changed paths. Agents cannot lower, relabel, or omit mandatory checks.'},contextByDomain:state.config.quality?.contextByDomain || {}});
   function baselineEvidence() {
     return state.gateHistory.filter(h=>h.stage==='baseline').flatMap(h=>h.checks);
   }
@@ -521,11 +538,11 @@ function session(project, state, onEvent) {
     const verification=verificationDecision([],domains);
     const allRuntime=state.config.quality.gates.filter(g=>g.runtime);
     const profileAware=verification.policy!=='legacy-mandatory'||verification.constraints.length>0;
-    const gates=allRuntime.filter(g=>!profileAware||profileIncludes(g.profile,verification.selectedProfile));
+    const gates=allRuntime.filter(g=>(g.scope!=='browser'||browserTaskRequired(state.goal)) && (!profileAware||profileIncludes(g.profile,verification.selectedProfile)) && !forbidden(g,verification,limits,catalog.scripts));
     const skipped=allRuntime.filter(g=>!gates.includes(g)).map(g=>g.id);
     const checks=await commands('baseline',gates,tree,state,verification);
     await assertSnapshot(state,tree);
-    recordGates('baseline',tree,domains,skipped,checks,verification,Object.fromEntries(skipped.map(id=>[id,`Requires full or higher-profile verification; selected profile is ${verification.selectedProfile}.`])));
+    recordGates('baseline',tree,domains,skipped,checks,verification,Object.fromEntries(skipped.map(id=>[id,`Baseline outside requested scope or allowed profile (${verification.selectedProfile}).`])));
     state.qaBaselineDone=true;
     await save();
   }
@@ -586,6 +603,8 @@ function session(project, state, onEvent) {
       emit('phase.started',{phase:state.phase.startsWith('task:')?'task':state.phase});
       await checkCandidateIdentity(project,state);
       await assertAllowed(state);
+      catalog = await discoverImpact(state.worktree,state.base,state.config);
+      limits = {...limitsFor(state.goal,catalog.rules),browserNeeded:browserTaskRequired(state.goal)};
       const policy = verificationDecision([],classify(state.goal.domains || []));
       state.verification.constraints = policy.constraints;
       if (policy.conflict) {

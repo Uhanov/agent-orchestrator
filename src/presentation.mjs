@@ -52,7 +52,7 @@ export function snapshot(project, s, at = new Date().toISOString()) {
     resourceAlerts:s.resources?.alerts.map(a=>({kind:safeText(a.kind),call:a.call})) ?? [],
     resourceStopped:!!s.resources?.stop,
     incidents:(s.incidents || []).map(i=>({kind:safeText(i.kind),resolved:!!i.resolvedBy})),
-    checks:(s.gateHistory || []).map(h=>({stage:h.stage,checks:h.checks.map(c=>({id:safeText(c.id),status:c.passed?'Completed':'Failed',reused:!!c.reused,
+    checks:(s.gateHistory || []).map(h=>({stage:h.stage,...(h.verification?.noUnitGate?{noUnitGate:true}:{}),checks:h.checks.map(c=>({id:safeText(c.id),status:c.passed?'Completed':'Failed',reused:!!c.reused,
       browser:c.runtime?.browser ? {tool:safeText(c.runtime.browser.tool),visualReview:safeText(c.runtime.browser.visualReview),errors:c.runtime.browser.errors?.length,overflows:c.runtime.browser.overflows?.length,projects:c.runtime.browser.projects?.map(safeText),viewports:c.runtime.browser.viewports?.map(v=>safeText(typeof v==='string'?v:v.name+' '+v.width+'x'+v.height))} : undefined,
       artifacts:c.runtime?.artifacts?.map(a=>({path:safeText(a.path),sha256:a.sha256}))})),skipped:h.skipped.map(safeText)})),
     ownerAction:s.status==='blocked',uncertain:s.status==='blocked'&&!!s.inFlight,blocker:s.status==='blocked'?(s.workspaceIssue ? safeText(s.workspaceIssue) : blockerCategory(s.question)):null};
@@ -70,6 +70,7 @@ export function renderSummary(s, markdown = true) {
   lines.push(`Run: ${text(s.runId)}`,`Branch: ${text(s.branch)} | Candidate: ${s.candidate}`, `Commits: ${s.commits.join(', ') || 'none'}`, `${s.filesScope==='final-diff'?'Changed files':'Recorded candidate files'}: ${s.files===null?'unavailable':s.files.map(text).join(', ') || 'none'}`);
   for(const h of s.checks) {
     lines.push(`- ${h.stage}: ${h.checks.map(c=>`${text(c.id)} ${c.status}${c.reused?' (reused)':''}`).join(', ') || 'none'}${h.skipped.length?' | Skipped: '+h.skipped.map(text).join(', '):''}`);
+    if(h.noUnitGate) lines.push('  - No focused unit test selected.');
     for(const c of h.checks) {
       if(c.browser) lines.push(`  - Browser QA: ${text(c.browser.tool)} · visual review ${text(c.browser.visualReview || 'unknown')} · errors ${c.browser.errors ?? 'unknown'} · overflows ${c.browser.overflows ?? 'unknown'}`);
       if(c.browser?.viewports?.length) lines.push('  - Viewports: '+c.browser.viewports.map(text).join(', '));

@@ -75,7 +75,7 @@ if (props.findings && !props.verdict) {
     ? {verdict:'blocked',findings:['Need owner approval'],evidence:[],lesson:''}
     : scenario === 'review-reject' && !prompt.includes('FINAL goal-level') && (await readFile('feature.txt','utf8')) === 'ok'
     ? { verdict:'fail', findings:['Independent rejection'], evidence:[],lesson:'' }
-    : { verdict:'pass', findings:[], lesson:'Check the incorrect feature value with a focused regression assertion.', evidence:JSON.parse(prompt.split('Exact criterion IDs and scopes: ')[1].split('\nGate results: ')[0]).map(c => ({id:c.id,scope:c.scope,status:'verified',details:'Read feature and tests',checkIds:c.scope === 'integration' ? ['qa-feature'] : c.scope === 'unit' ? [scenario === 'fake-evidence' ? 'invented' : 'unit-feature'] : []})) };
+    : { verdict:'pass', findings:[], lesson:'Check the incorrect feature value with a focused regression assertion.', evidence:JSON.parse(prompt.split('Exact criterion IDs and scopes: ')[1].split('\nGate results: ')[0]).map(c => ({id:c.id,scope:c.scope,status:'verified',details:'Read feature and tests',checkIds:c.scope === 'integration' ? ['qa-feature'] : c.scope === 'unit' ? [scenario === 'fake-evidence' ? 'invented' : prompt.match(/impact-node-[a-f0-9]{12}/)?.[0] || 'unit-feature'] : []})) };
 }
 if(props.advisories) result.advisories=['Optional cosmetic polish'];
 if (scenario === 'text-contract' && props.tasks) result.tasks[0].goalCriteria = [1,2,3];

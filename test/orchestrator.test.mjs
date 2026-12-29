@@ -566,3 +566,37 @@ test('cart recovery preserves the normalized plan after a metered developer fail
   assert.deepEqual(resumed.agentUsage.map(c=>c.role),['planner','developer','developer','reviewer','reviewer']);
   assert.ok(passed(await execute(argv,{cwd:resumed.worktree})));
 });
+
+test('targeted-only discovers a unit receipt without preconfigured targeted gates and reuses it on the final tree', async()=>{
+  const p=await setup('typed',c=>({...c,verification:{mode:'targeted-only'},checks:{task:[],final:[['node','--test']]}}));
+  await writeFile(join(p.root,'feature.test.mjs'),"import {readFileSync} from 'node:fs'; if(readFileSync('feature.txt','utf8')!=='ok') throw Error('incorrect feature');");
+  await writeFile(join(p.root,'unrelated.test.mjs'),"throw Error('full suite forbidden');");
+  await git(p.root,'add','-A');
+  await git(p.root,'commit','-m','existing project tests');
+  const state=await startRun(await openProject(p.root),'Fix feature');
+  assert.equal(state.status,'ready',state.question);
+  const [task,final]=state.gateHistory;
+  assert.deepEqual(task.checks.map(c=>c.argv),[['node','--test','feature.test.mjs']]);
+  assert.equal(final.checks[0].reused,true);
+  assert.equal(state.commandCount,1);
+});
+
+test('temporary verification failure retries only the affected command',async()=>{
+  const marker=join(root,'temporary-failure');
+  const temporary=[process.execPath,'-e',`const fs=require('fs'),p=${JSON.stringify(marker)};if(!fs.existsSync(p)){fs.writeFileSync(p,'x');process.exit(75)}`];
+  const p=await setup('happy',c=>({...c,checks:{task:[check,temporary],final:[check]}}));
+  const state=await startRun(p,'Fix feature');
+  assert.equal(state.status,'ready',state.question);
+  assert.deepEqual(state.gateHistory[0].checks.map(c=>c.seq),[1,3]);
+  assert.equal(state.commandCount,4);
+});
+
+test('targeted-only implementation without a matching unit test stops at mandatory evidence',async()=>{
+  const p=await setup('typed',c=>({...c,verification:{mode:'targeted'},checks:{task:[],final:[['node','--test']]}}));
+  const state=await startRun(p,'Fix feature');
+  assert.equal(state.status,'blocked');
+  assert.match(state.question,/Required verification scope unavailable/);
+  assert.equal(await readFile(join(state.worktree,'feature.txt'),'utf8'),'ok');
+  assert.equal(state.commandCount,0);
+  assert.match(renderReport(state),/No focused unit test selected/);
+});
