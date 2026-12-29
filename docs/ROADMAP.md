@@ -163,3 +163,11 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 
 ## Optional Agent Skills integration
 Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-skills registry. Keep both projects independent. Provider-specific usage confirmation, real-world relevance and revision pinning remain subject to field validation.
+
+### 6. Real-World Acceptance — pilot halted before provider dispatch
+
+- Full local acceptance passed once: `npm test` 149/149 and `npm run check`.
+- Prepared two isolated cart fixture copies with identical base commit `64e4174e83d537c166d60662e369eea5d7bfd190`.
+- The first direct arm stopped at CLI argument parsing. Installed Codex `0.180.0-alpha.5.1` rejected `--ask-for-approval` before provider dispatch. No model request or usage was recorded. No retry or Orchestrator arm ran.
+- The one-pair authorization has been consumed by the failed pilot attempt. Obtain fresh owner authorization before changing CLI flags or attempting another pair.
+- Direct Mode, Standard, Full and whole-system real-world readiness remain unproven.

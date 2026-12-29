@@ -6,6 +6,10 @@ CSS and UI checks here are source and markup smoke checks. For acceptance requir
 
 ## Paid pilot after budget approval
 
+**Status — halted before provider dispatch.** On 2026-12-29, after owner approval for one pair and a 20,000 token total ceiling, the first arm stopped because the installed Codex CLI rejected `--ask-for-approval`. There was no provider invocation and no measured usage. No retry occurred. Do not run this protocol again without fresh owner authorization and a corrected, reviewed CLI command.
+
+Before that failed command, both fixture copies were committed identically at `64e4174e83d537c166d60662e369eea5d7bfd190`. Model was configured as `gpt-6-luna`, reasoning effort `low`, sandbox `workspace-write`, multi-agent disabled, and the same objective UI check was configured. The attempted command was rejected locally, so model, reasoning, permissions and usage were never validated on a provider request.
+
 **Status — not started.** Record owner approval for the provider, model, maximum total and per-arm calls, time, weighted and raw token thresholds and monetary ceiling if applicable. Budget checks between calls cannot cap a running provider response. If a hard spending ceiling is required, use a provider-enforced limit or keep the pilot paused.
 
 1. Start with one paired source-only CSS edit on fresh identical commits. Record the base, provider version, model, permissions and allowed checks. Alternate which arm goes first.
