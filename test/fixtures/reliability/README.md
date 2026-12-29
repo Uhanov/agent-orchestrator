@@ -6,13 +6,19 @@ CSS and UI checks here are source and markup smoke checks. For acceptance requir
 
 ## Paid pilot after budget approval
 
+**Status — not started.** Record owner approval for the provider, model, maximum total and per-arm calls, time, weighted and raw token thresholds and monetary ceiling if applicable. Budget checks between calls cannot cap a running provider response. If a hard spending ceiling is required, use a provider-enforced limit or keep the pilot paused.
+
+1. Start with one paired source-only CSS edit on fresh identical commits. Record the base, provider version, model, permissions and allowed checks. Alternate which arm goes first.
+2. Run the independent assertion in both arms. Record all interventions including setup, manual retries and configuration corrections. Preserve blocked outcomes. Compare the phase and tool logs only after both arms finish.
+3. Reconcile provider usage and remaining authorization before any further pair. Stop at the approved boundary, on unknown usage, an unexpected scope change or a provider denial. Expand to the six-case protocol only within a separately agreed scope.
+
 Pair the ordinary coding agent and the orchestrator on identical base trees with the same provider, model, sandbox, instructions, checks and time and token ceilings. Use fresh sessions, alternate order and include setup and recovery time. Retain all outcomes, including blocked attempts. Stop on unknown usage or provider denial. Never substitute fixture tokens for real measurements.
 
 Record case, arm, base SHA, provider/model, outcome, independent check receipts, wall time, model calls, reported input/output/cached tokens, owner interventions and reason for each stop. Count each human clarification, configuration repair or manual restart after initial dispatch. Count cached input once within input. Report raw paired differences and totals including failures. Require at least equal independently verified successes, no additional safety violations and a reduction in interventions or total tokens. Report latency and call tradeoffs separately. Six pairs are pilot evidence only.
 
 ## Stage 4 local routing comparison
 
-Run `node --test --test-name-pattern="adaptive cart" test/orchestrator.test.mjs`. The fake coding provider edits isolated cart copies. The control forces the previous role sequence through a Mandatory Planner rule. This is a within-version comparison, with the extra rule in the control prompt. The CSS case deliberately asks for a source edit (“Change padding to 16px in cart.css”) and uses Smart Setup checks with only the provider replaced. UI, logic and modules use the corresponding task texts. UI checks markup only. These are routing fixtures, separate from the paid browser acceptance protocol above.
+Run `node --test --test-name-pattern="adaptive cart" test/orchestrator.test.mjs`. The numbers below were recorded at stage 4 (3b1592f). The fake coding provider edits isolated cart copies. The control forces the previous role sequence through a Mandatory Planner rule. This is a within-version comparison, with the extra rule in the control prompt. The CSS case deliberately asks for a source edit (“Change padding to 16px in cart.css”) and uses Smart Setup checks with only the provider replaced. UI, logic and modules use the corresponding task texts. UI checks markup only. These are routing fixtures, separate from the paid browser acceptance protocol above.
 
 | Case | Route | Calls, control → routed | UTF-8 prompt bytes, control → routed | Phase starts, control → routed |
 | --- | --- | --- | --- | --- |

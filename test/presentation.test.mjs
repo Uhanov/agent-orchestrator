@@ -50,3 +50,14 @@ test('chat distinguishes routing and supplied guidance from confirmed skill use'
   assert.match(lines.at(-1),/Supplied: layout.*use: unconfirmed/);
   assert.doesNotMatch(lines.join(' '),/private-hash/);
 });
+
+test('provider totals and weighted budget are independent in recovery reports',()=>{
+  const snapshot=event(project,{...state,status:'blocked',question:'Agent process failed',partialTree:'abc',
+    budgetTokens:7,reportedTokens:13,agentCalls:1,
+    agentUsage:[{n:1,role:'developer',known:true,inputTokens:10,cachedInputTokens:8,outputTokens:3,reportedTokens:13}]},'run.blocked').state;
+  assert.deepEqual(snapshot.usage,{input:10,cached:8,output:3});
+  assert.equal(snapshot.remainingBudget,93);
+  assert.equal(snapshot.reportedTokens,13);
+  assert.equal(snapshot.recovery.saved,'Partial edits');
+  assert.equal(snapshot.recovery.category,'provider');
+});

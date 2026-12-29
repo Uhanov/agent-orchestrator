@@ -44,3 +44,10 @@ Always use `run --format chat` (or `supervise --format chat` / `resume RUN_ID --
 Pass the original goal and owner limits through unchanged. Let the engine choose Direct, Standard or Full. Do not add a separate planning, model selection, skill selection or review call. Execution mode does not authorize full regression. If the event stream is unavailable, use recorded run data. Never invent work by a missing role.
 
 Prefer native discovery of relevant local Skills. The optional registry works without a separate activation prompt. Keep selected, supplied and provider-confirmed use distinct. A supplied skill or reference does not establish that the agent used it. Do not install a library or read an entire catalog into chat to start a task.
+
+
+### Recovery
+
+On a block, show the recorded failure category, retained work, remaining weighted budget and specific next action. Use the existing run ID. Inspect the private report to distinguish a provider pause, policy conflict, failed check and incomplete implementation. Never paste prompts, raw logs or secrets. Keep partial edits untouched. Resume only with the owner's relevant guidance. A committed verification-only correction in the original checkout can be applied on resume. Never infer permission to change model, sandbox, budget or mandatory checks.
+
+Report input and output separately when available. Cached input is a subset of input. The weighted charge is an internal policy. The next response can overshoot the remaining budget. Stop at confirmed acceptance and leave optional polish for a separate owner request.

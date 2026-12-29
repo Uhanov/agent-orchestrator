@@ -28,7 +28,9 @@ export async function callJsonCLI({role,config,cwd,directory,prompt,timeoutMs,sc
   let response;
   try {response=JSON.parse(await readFile(responsePath,'utf8'));} catch {}
   const u=response?.usage;
-  const known=Number.isSafeInteger(u?.inputTokens) && u.inputTokens>=0 && Number.isSafeInteger(u?.outputTokens) && u.outputTokens>=0 && Number.isSafeInteger(u.inputTokens+u.outputTokens);
+  const known=Number.isSafeInteger(u?.inputTokens) && u.inputTokens>=0 && Number.isSafeInteger(u?.outputTokens) && u.outputTokens>=0 && Number.isSafeInteger(u.inputTokens+u.outputTokens) &&
+    (u.cachedInputTokens===undefined || (Number.isSafeInteger(u.cachedInputTokens) && u.cachedInputTokens>=0 && u.cachedInputTokens<=u.inputTokens)) &&
+    (u.reasoningOutputTokens===undefined || (Number.isSafeInteger(u.reasoningOutputTokens) && u.reasoningOutputTokens>=0 && u.reasoningOutputTokens<=u.outputTokens));
   const usage={known,tokens:known?u.inputTokens+u.outputTokens:0};
   const details=known ? {usageDetails:Object.fromEntries(['inputTokens','outputTokens','cachedInputTokens','reasoningOutputTokens'].filter(k=>Number.isSafeInteger(u[k])&&u[k]>=0).map(k=>[k,u[k]]))} : {};
   if(!passed(result) || !response || response.version!==1) return {...details,usage,error:'JSON CLI adapter failed or returned an invalid envelope; inspect local logs.'};

@@ -691,3 +691,137 @@ test('adaptive cart never treats a pre-existing green test as proof of the reque
   assert.equal(state.gateHistory[0].checks[0].passed,true);
   assert.deepEqual(state.agentUsage.map(c=>c.role),['developer','reviewer']);
 });
+
+test('checkpoint retains partial edits on metered provider failure and rejects foreign changes',async()=>{
+  const p=await setup('partial-provider');
+  const first=await startRun(p,'Fix feature');
+  assert.equal(first.status,'blocked');
+  assert.ok(first.partialTree);
+  const target=join(first.worktree,'feature.txt');
+  assert.equal(await readFile(target,'utf8'),'partial');
+  await writeFile(target,'foreign');
+  await assert.rejects(resumeRun(p,first.id,'continue'),/Worktree changed/);
+  await writeFile(target,'partial');
+  const next=await resumeRun(p,first.id,'provider restored');
+  assert.equal(next.status,'ready',next.question);
+  assert.deepEqual(next.agentUsage.map(c=>c.role),['planner','developer','developer','reviewer','reviewer']);
+  assert.equal(next.reportedTokens,75);
+  await assert.rejects(resumeRun(p,next.id,'improve'),/already accepted/);
+});
+
+test('checkpoint resumes failed review without another implementation or task command',async()=>{
+  const p=await setup('review-outage');
+  const first=await startRun(p,'Fix feature');
+  assert.equal(first.status,'blocked');
+  assert.equal(first.pending.stage,'task');
+  const events=[];
+  const next=await resumeRun(p,first.id,'provider restored',{onEvent:e=>events.push(e)});
+  assert.equal(next.status,'ready',next.question);
+  assert.equal(next.agentUsage.filter(c=>c.role==='developer').length,1);
+  assert.equal(next.commandCount,2);
+  assert.ok(events.some(e=>e.type==='run.resumed'));
+  assert.ok(next.gateHistory[1].checks[0].reused);
+});
+
+test('checkpoint applies committed gate correction selectively without changing original scope or budget',async()=>{
+  const p=await setup('typed');
+  const first=await startRun(p,'Fix feature');
+  assert.match(first.question,/Required verification scope unavailable/);
+  const config=structuredClone(first.config);
+  const commitConfig=async()=>{
+    await writeFile(join(p.root,'.autodev/config.json'),JSON.stringify(config));
+    await git(p.root,'add','.autodev/config.json');
+    await git(p.root,'commit','-m','owner correction');
+  };
+  config.limits.maxAgentCalls++;
+  await commitConfig();
+  await assert.rejects(resumeRun(p,first.id,'continue'),/Incompatible provider/);
+  config.limits.maxAgentCalls--;
+  config.quality={gates:[{id:'unit-feature',scope:'unit',stage:'task',argv:[process.execPath,'-e',"require('node:assert').equal(require('fs').readFileSync('feature.txt','utf8'),'ok')"]}]};
+  await commitConfig();
+  const next=await resumeRun(p,first.id,'unit gate approved');
+  assert.equal(next.status,'ready',next.question);
+  assert.equal(next.expectedHead!==next.base,true);
+  assert.equal(next.agentCalls,4);
+  assert.equal(next.commandCount,3);
+  assert.equal(next.gateHistory[1].checks[0].reused,true);
+  assert.equal(next.gateHistory[1].checks[1].id,'unit-feature');
+  assert.equal(next.policyHead,await git(p.root,'rev-parse','HEAD'));
+});
+
+test('checkpoint collapses a duplicate internal parallel plan only for identical Direct scope',async()=>{
+  const p=await setup('route-css',c=>parallelConfig({...c,verification:{mode:'targeted'},limits:{...c.limits,maxTasks:1}}));
+  await writeFile(join(p.root,'cart.css'),'.cart { padding: 12px; }');
+  await git(p.root,'add','cart.css');
+  await git(p.root,'commit','-m','style');
+  const events=[];
+  const s=await startRun(p,'Change padding to 16px in cart.css',{},{onEvent:e=>events.push(e)});
+  assert.equal(s.status,'ready',s.question);
+  assert.equal(s.execution.mode,'Direct');
+  assert.ok(events.some(e=>e.type==='execution.fallback'));
+  assert.deepEqual(s.agentUsage.map(c=>c.role),['parallelPlanner','developer']);
+  assert.deepEqual(s.presentationFiles,['cart.css']);
+});
+
+test('checkpoint stops repeated guidance and refuses another call at the weighted budget',async()=>{
+  const p=await setup('decision');
+  const first=await startRun(p,'Fix feature');
+  const again=await resumeRun(p,first.id,'same guidance');
+  const stopped=await resumeRun(p,first.id,'same guidance');
+  assert.match(stopped.question,/Anti-loop/);
+  assert.equal(stopped.agentCalls,again.agentCalls);
+  const q=await setup('happy',c=>({...c,limits:{...c.limits,maxReportedTokens:14}}));
+  const exhausted=await startRun(q,'Fix feature');
+  assert.equal(exhausted.budgetTokens,15);
+  assert.equal(exhausted.agentCalls,1);
+  assert.match(exhausted.question,/budget/);
+  assert.equal((await resumeRun(q,exhausted.id,'continue')).agentCalls,1);
+});
+
+test('checkpoint keeps approved review and commands when owner forbids commit',async()=>{
+  const p=await setup('happy');
+  const first=await startRun(p,'Fix feature. No commits.');
+  assert.equal(first.status,'blocked');
+  assert.equal(first.pending.review.verdict,'pass');
+  const next=await resumeRun(p,first.id,'check status');
+  assert.match(next.question,/prohibited commits/);
+  assert.equal(next.agentCalls,first.agentCalls);
+  assert.equal(next.commandCount,first.commandCount);
+  assert.equal(next.expectedHead,first.base);
+});
+
+test('checkpoint distinguishes a missing executable from an ambiguous operation',async()=>{
+  const p=await setup('happy',c=>({...c,checks:{task:[check,['missing-fixture-executable']],final:[check]}}));
+  const events=[];
+  const first=await startRun(p,'Fix feature',{},{onEvent:e=>events.push(e)});
+  assert.equal(first.inFlight,null);
+  assert.match(first.question,/ENOENT/);
+  assert.equal(first.agentCalls,2);
+  assert.equal(events.at(-1).state.recovery.category,'configuration');
+  const corrected=structuredClone(first.config);
+  corrected.checks.task[1]=[process.execPath,'--version'];
+  await writeFile(join(p.root,'.autodev/config.json'),JSON.stringify(corrected));
+  await git(p.root,'add','.autodev/config.json');
+  await git(p.root,'commit','-m','repair executable');
+  const resumed=await resumeRun(p,first.id,'command fixed');
+  assert.equal(resumed.status,'ready',resumed.question);
+  assert.equal(resumed.agentCalls,4);
+  assert.equal(resumed.gateHistory[0].checks[0].reused,true);
+});
+
+test('checkpoint rechecks corrected task gate after final permitted implementation attempt',async()=>{
+  const p=await setup('happy',c=>({...c,checks:{...c.checks,task:[[process.execPath,'-e','process.exit(1)']]},
+    limits:{...c.limits,maxAttemptsPerTask:1}}));
+  const first=await startRun(p,'Fix feature');
+  assert.equal(first.pending.repair,true);
+  const updated=structuredClone(first.config);
+  updated.checks.task=[check];
+  await writeFile(join(p.root,'.autodev/config.json'),JSON.stringify(updated));
+  await git(p.root,'add','.autodev/config.json');
+  await git(p.root,'commit','-m','correct task check');
+  const next=await resumeRun(p,first.id,'corrected task assertion');
+  assert.equal(next.status,'ready',next.question);
+  assert.equal(next.agentUsage.filter(c=>c.role==='developer').length,1);
+  assert.equal(next.gateHistory[1].checks[0].passed,true);
+  assert.equal(next.gateHistory[1].checks[0].reused,undefined);
+});

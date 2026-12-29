@@ -42,3 +42,11 @@ test('compact context preserves rules and regression constraints while omitting 
     assert.match(await getContext(root,[]),/historical lesson/);
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+test('duplicate anonymous terminal events charge once and conflicting totals remain unknown',()=>{
+  const a={type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:8,output_tokens:3}};
+  const result=codexUsage(jsonl(a,a));
+  assert.equal(result.usage.tokens,13);
+  assert.equal(budgetTokens(result.usage,result.details,{cachedInputWeight:0.25}),7);
+  assert.equal(codexUsage(jsonl(a,{...a,usage:{...a.usage,output_tokens:4}})).usage.known,false);
+});

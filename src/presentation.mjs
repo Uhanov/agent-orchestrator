@@ -1,3 +1,4 @@
+import { usageTotals } from './tokenUsage.mjs';
 import { basename } from 'node:path';
 
 export const formats = ['chat', 'terminal', 'json', 'jsonl', 'quiet'];
@@ -26,6 +27,26 @@ export function blockerCategory(message) {
   if(/verification|check failed|setup failed|review failed|repeated failure/i.test(text)) return 'Verification or review';
   return 'Owner guidance or execution failure';
 }
+// Use fixed descriptions only. Provider diagnostics and owner answers stay private.
+function recoveryStatus(s) {
+  const message=String(s.question||'');
+  const role=s.agentUsage?.at(-1)?.role;
+  const saved=s.partialTree?'Partial edits':s.pending?.review?'Reviewed snapshot':s.pending?.stage==='task'?'Staged implementation':
+    s.completed.length?'Accepted task commits':s.tasks.length?'Task scope':'Run metadata';
+  let category='owner', reason='Decision required', action='Inspect the private report and resume with the requested guidance.';
+  if (s.inFlight || s.unknownUsageCalls) [category,reason,action]=['uncertain','Operation or usage unconfirmed','Inspect private receipts before any further dispatch.'];
+  else if (/anti-loop|repeated failure|repair limit/i.test(message)) [category,reason,action]=['progress','No further verified progress','Inspect failed checks and correct the cause before retrying.'];
+  else if (/budget|limit reached|resource stop/i.test(message)) [category,reason,action]=['budget','Run or task budget exhausted','Review costs and narrow the scope. Resume cannot reset the budget.'];
+  else if (s.workspaceIssue || /sandbox|protected|branch changed|worktree changed/i.test(message)) [category,reason,action]=['workspace','Workspace or scope check failed','Restore the approved workspace and verify candidate identity.'];
+  else if (/Verification command could not start/i.test(message)) [category,reason,action]=['configuration','Verification command could not start','Check its executable and permissions or commit a corrected command.'];
+  else if (/Agent process failed|JSON CLI adapter failed/i.test(message)) [category,reason,action]=['provider','Provider failed during '+safeText(role),'Restore provider availability and resume with guidance.'];
+  else if (/configuration|gate unavailable|verification scope unavailable|policy|rules changed|constraints|profile|prohibited commits/i.test(message)) [category,reason,action]=['configuration','Required action unavailable under current policy','Inspect required evidence and commit a compatible owner correction if applicable.'];
+  else if (/verification infrastructure|check failed/i.test(message)) [category,reason,action]=['verification','Verification failed or unavailable','Inspect the failing command log and restore its prerequisites.'];
+  else if (/Direct could not|Direct requires/i.test(message) || role==='developer') [category,reason,action]=['implementation','Implementation incomplete','Inspect the candidate and clarify the required change.'];
+  else if (/plan exceeds|plan does not cover|internal/i.test(message)) [category,reason,action]=['orchestrator','Plan incompatible with scope or limits','Inspect the plan and resolve the scope conflict.'];
+  return {saved,category,reason,action};
+}
+
 export function snapshot(project, s, at = new Date().toISOString()) {
   const usage = s.agentUsage || [];
   const calls = usage.map(c => {
@@ -49,6 +70,7 @@ export function snapshot(project, s, at = new Date().toISOString()) {
     progress:{completed:s.completed.length,total:s.tasks.length || null}, profile:s.verification?.decisions?.at(-1)?.selectedProfile ?? null,
     tasks:s.tasks.map((t,i)=>({title:safeText(t.title),status:i<s.completed.length?'Completed':i===s.taskIndex&&s.phase==='task:'+t.title?status(s.status):'Pending'})),
     elapsedMs:Number.isFinite(elapsedMs) ? elapsedMs : null, agentCalls:s.agentCalls, agents:calls,
+    usage:usageTotals(usage),...(s.status==='blocked'?{recovery:recoveryStatus(s)}:{}),
     reportedTokens:s.reportedTokens,unknownUsageCalls:s.unknownUsageCalls,budgetTokens:s.budgetTokens ?? s.reportedTokens,
     tokenLimit:s.config.limits.maxReportedTokens,remainingBudget:s.unknownUsageCalls?null:Math.max(0,s.config.limits.maxReportedTokens-(s.budgetTokens??s.reportedTokens)),retries:s.retryCount ?? null, branch:safeText(s.branch),base:s.base,candidate:s.expectedHead,
     commits:[...new Set(s.completed.filter(c=>!c.noChanges).map(c=>c.commit))],
@@ -68,6 +90,7 @@ export function renderSummary(s, markdown = true) {
   const text = markdown ? md : safeText;
   const lines = [markdown?'## Agent Orchestrator':'Agent Orchestrator', `${s.status} · ${text(s.project)} · ${text(s.goal)}`, `Phase: ${s.phase} | Tasks: ${s.progress.completed}/${s.progress.total ?? '?'} | Profile: ${s.profile ?? 'pending'}`,
     `Calls: ${s.agentCalls} | Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls}) | Budget charged: ${s.budgetTokens}/${s.tokenLimit} | Remaining: ${s.remainingBudget ?? 'unknown'} | Retries: ${s.retries ?? 'unknown'}`];
+  if(s.usage?.input!=null) lines.push('Provider input '+s.usage.input+' (cached '+(s.usage.cached??'unknown')+') · output '+(s.usage.output??'unknown'));
   if(s.execution) {
     lines.push('Mode: '+text(s.execution.mode));
     if(s.execution.selected.length) lines.push('Skills selected: '+s.execution.selected.map(text).join(', ')+
@@ -89,7 +112,8 @@ export function renderSummary(s, markdown = true) {
   if(s.incidents.length) lines.push('Findings: '+s.incidents.map(i=>text(i.kind)+' ('+(i.resolved?'resolved':'open')+')').join(', '));
   if(s.resourceAlerts.length) lines.push('Resource alerts: '+s.resourceAlerts.map(a=>text(a.kind)+' (#'+a.call+')').join(', '));
   if(s.ownerAction) lines.push('Unaccepted changes may remain in the candidate or worker worktrees.');
-  if(s.ownerAction) lines.push('Owner action required. '+s.blocker+'. Inspect the private legacy report for the exact blocker.');
+  if(s.recovery) lines.push(text(s.recovery.reason)+' · '+text(s.recovery.saved)+' retained. '+text(s.recovery.action));
+  else if(s.ownerAction) lines.push('Owner action required. '+s.blocker+'. Inspect the private legacy report for the exact blocker.');
   if(s.uncertain) lines.push('Previous operation outcome uncertain; inspect local state before resuming.');
   return lines.join(markdown?'  \n':'\n');
 }
@@ -113,7 +137,7 @@ export function presenter(format, write = console.log, {tty = false} = {}) {
       return;
     }
     if(e.type==='budget.updated') {
-      write(`Budget · ${e.state.budgetTokens}/${e.state.tokenLimit} · reported ${e.state.reportedTokens} tokens · unknown calls ${e.state.unknownUsageCalls}`);
+      write(`Budget · ${e.state.budgetTokens}/${e.state.tokenLimit} · remaining ${e.state.remainingBudget??'unknown'} · reported ${e.state.reportedTokens} tokens · unknown calls ${e.state.unknownUsageCalls}`);
       if(e.state.resourceAlerts.length) write('Resource alerts: '+e.state.resourceAlerts.map(a=>safeText(a.kind)).join(', '));
       return;
     }

@@ -27,6 +27,7 @@ import { skillContext } from './skills.mjs';
 
 class Blocked extends Error {}
 const assert = (condition, message) => { if (!condition) throw new Blocked(message); };
+const fingerprintOf = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
 const clean = async cwd => (await git(cwd, 'status', '--porcelain', '--untracked-files=normal')).length === 0;
 const zeroPaths = data => data.split('\0').filter(Boolean);
@@ -73,7 +74,15 @@ function session(project, state, onEvent) {
     assert(before.mode===after.mode && evidence,'Direct could not verify the exact edit or its focused evidence. Inspect the candidate.');
     return {verdict:'pass',evidence:[evidence],findings:[]};
   }
-  const focusedCache = new Map();
+  const evidenceKey=(criteria,checks)=>fingerprintOf([criteria,checks.map(({id,scope,tree,seq,argv})=>[id,scope,tree,seq,argv])]);
+  function savedReview(pending,criteria,checks) {
+    return pending.reviewKey===evidenceKey(criteria,checks) ? pending.review : undefined;
+  }
+  function checkpointTree(stage,tree) {
+    const key=fingerprintOf([stage,state.taskIndex,state.expectedHead,state.tasks,tree]);
+    if (state.pending?.key!==key) state.pending={stage,tree,key,passed:{}};
+    return state.pending;
+  }
   const directory = runDir(project, state.id);
   let previousPhase, started = false;
   const activeCalls = new Map();
@@ -129,6 +138,8 @@ function session(project, state, onEvent) {
       if(role==='reviewer') prompt+='\nReturn advisories separately (at most 20 short optional suggestions). Findings are only mandatory defects or missing evidence; do not hide any mandatory defect in advisories. Pass still requires every mandatory criterion verified and zero findings.';
       telemetry={n,role,taskIndex,...selected,promptChars:prompt.length};
     } else prompt=rolePrompt(role,params);
+    if (!resources && (role==='reviewer' || role==='supervisor'))
+      prompt+='\nStop when required criteria and gates are satisfied. Optional visual polish is not a defect. Never relax functional, security or data integrity requirements.';
     prompt += '\nMaximum verification profile: '+policy.maxProfile+'.';
     if (compact) prompt += '\nRead only files relevant to this task and its acceptance. Use targeted searches and line ranges.';
     const specialist=role==='developer' && state.execution?.task && state.taskIndex===0 && selectedSkills
@@ -187,12 +198,38 @@ function session(project, state, onEvent) {
     budget();
     assert(state.agentCalls < state.config.limits.maxAgentCalls, 'Agent call limit reached.');
     await admit(state, role, role === 'developer' ? params.task.paths : []);
+    const input=fingerprintOf([role,state.taskIndex,state.expectedHead,state.pending?.tree,state.partialTree,
+      params.task,params.goal,params.feedback,params.criteria,params.checks?.map(c=>[c.id,c.code,c.tree]),state.policyHead]);
+    assert(!state.agentUsage?.some(c=>c.input===input && !c.admissionDenied),
+      'Anti-loop: identical agent request with no new evidence. Supply different guidance.');
     const n = ++state.agentCalls;
     state.inFlight = role;
     await save();
     const res = await invoke(role,params,state.worktree,n);
     state.inFlight = null;
+    res.accounting.input=input;
     meter(res);
+    if (role==='developer' && res.usage.known) {
+      await assertAllowed(state);
+      const paths=await changedPaths(state.worktree);
+      assertPathScope(params.task,paths);
+      if (paths.length) await git(state.worktree,'add','-A');
+      const tree=await git(state.worktree,'write-tree');
+      if (!res.error && res.value?.status==='implemented') {
+        delete checkpointTree('task',tree).repair;
+        delete state.partialTree;
+      } else if (paths.length) {
+        delete state.pending;
+        state.partialTree=tree;
+      }
+    }
+    if (!res.error && res.usage.known && res.value?.status==='ready' && ['planner','parallelPlanner'].includes(role))
+      state.pendingPlan=res.value;
+    if (role==='reviewer' && res.usage.known && res.value?.verdict==='pass' && state.pending &&
+        !evidenceError(params.criteria,res.value,params.checks)) {
+      state.pending.review=res.value;
+      state.pending.reviewKey=evidenceKey(params.criteria,params.checks);
+    }
     await save();
     agentReceipt(res);
     assert(!res.error, res.error);
@@ -202,9 +239,10 @@ function session(project, state, onEvent) {
   }
   async function scopedContext(domains) {
     const files = contextFiles(state.config, domains);
-    if (!files.length) return state.context;
-    assert(await git(project.root,'rev-parse','HEAD') === state.base && await clean(project.root), 'Original project context changed during run; start a new run.');
-    return getContext(project.root, [...state.config.contextFiles, ...files], {compact:state.config.verification?.mode === 'targeted'});
+    const retry=state.attempt>1 || !!state.recoveries?.length;
+    if (!files.length && !retry) return state.context;
+    assert(await git(project.root,'rev-parse','HEAD') === (state.policyHead || state.base) && await clean(project.root), 'Original project context changed during run; start a new run.');
+    return getContext(project.root, [...state.config.contextFiles, ...files], {compact:retry || state.config.verification?.mode === 'targeted'});
   }
   async function commands(kind, list, tree, workspace = state, verification) {
     // A nested Node test runner otherwise skips every test and exits zero.
@@ -212,12 +250,23 @@ function session(project, state, onEvent) {
     delete env.NODE_TEST_CONTEXT;
     emit('verification.started',{stage:kind,count:list.length,...(verification?{profile:verification.selectedProfile}:{})});
     const results = [];
+    async function runCommand(argv,options) {
+      try { return await execute(argv,options); }
+      catch (error) {
+        // A failed spawn is distinguishable from a command with an unknown outcome.
+        if (!error.syscall?.startsWith('spawn') || !['ENOENT','EACCES','EPERM'].includes(error.code)) throw error;
+        state.inFlight=null;
+        throw new Blocked('Verification command could not start ('+error.code+'). Check the executable and approved workspace.');
+      }
+    }
     try {
       for (const gate of list) {
         const {argv,id,scope} = Array.isArray(gate) ? {argv:gate} : gate;
-        const key = JSON.stringify([tree,id,argv,scope]);
+        const key = fingerprintOf([tree,gate]);
+        const pending = state.pending?.stage===kind && state.pending.tree===tree ? state.pending : null;
+        const receiptKey=fingerprintOf(gate);
         const reusable = gate.dynamic || (gate.cache && verification?.policy !== 'legacy-mandatory' && !gate.runtime);
-        const cached = reusable ? focusedCache.get(key) : kind === 'task' && gate.cache && state.gateCache[key];
+        const cached = pending?.passed[receiptKey] || ((reusable || (kind==='task' && gate.cache)) && state.gateCache[key]);
         if (cached) {
           await assertSnapshot(workspace, tree);
           results.push({...cached, reused:true});
@@ -233,7 +282,7 @@ function session(project, state, onEvent) {
           const logName = String(seq).padStart(3,'0') + '-check-' + kind;
           result = gate.runtime
             ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
-            : await execute(argv,{cwd:workspace.worktree,env,timeoutMs,log:join(directory,'logs',logName+'.json')});
+            : await runCommand(argv,{cwd:workspace.worktree,env,timeoutMs,log:join(directory,'logs',logName+'.json')});
           if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
           state.inFlight = null;
           await save();
@@ -242,11 +291,11 @@ function session(project, state, onEvent) {
           emit('retry.scheduled',{stage:kind,reason:'temporary verification failure'});
           state.retryCount++;
         }
-        if (tree && !gate.runtime) assert(result.code!==75 && result.code!==null && !result.timedOut && !result.interrupted && !result.overflow,
+        if (tree && !gate.runtime) assert(![126,127].includes(result.code) && result.code!==75 && result.code!==null && !result.timedOut && !result.interrupted && !result.overflow,
           'Verification infrastructure unavailable or interrupted: '+id+' (check log '+seq+').');
         results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
-        if (reusable && passed(result)) focusedCache.set(key,results.at(-1));
-        else if (kind === 'task' && gate.cache && passed(result)) state.gateCache[key] = results.at(-1);
+        if (pending && passed(result) && !gate.runtime && ['unit','command'].includes(scope)) pending.passed[receiptKey]=results.at(-1);
+        if (passed(result) && (reusable || (kind==='task' && gate.cache))) state.gateCache[key]=results.at(-1);
         await save();
         if (!passed(result) && kind!=='baseline') break;
       }
@@ -269,9 +318,12 @@ function session(project, state, onEvent) {
       // Repeated identical blockers across distinct edits indicate diminishing returns.
       if(failures.length>=2) state.resources.stop='Anti-loop: same failure persisted across three attempts; inspect root cause before continuing.';
     }
-    state.incidents.push({kind,message:String(message).slice(0,2000),at:now(),tree,domains,fingerprint,taskIndex:state.taskIndex, repeated:repeats});
+    const progress=fingerprintOf([state.completed.flatMap(t=>t.evidence.map(e=>e.id)),checks.filter(c=>c.passed).map(c=>c.id)]);
+    const stalled=state.incidents.filter(i=>!i.resolvedBy && i.fingerprint===fingerprint && i.progress===progress).length>=2;
+    state.incidents.push({progress,kind,message:String(message).slice(0,2000),at:now(),tree,domains,fingerprint,taskIndex:state.taskIndex, repeated:repeats});
     await save();
     assert(!state.resources?.stop,state.resources?.stop);
+    assert(!stalled,'Anti-loop: repeated failure without additional passing checks or accepted criteria.');
     assert(!repeats, 'Repeated failure on unchanged candidate; owner investigation required: '+kind);
   }
   function resolveIncidents(commit, review, final = false) {
@@ -301,7 +353,8 @@ function session(project, state, onEvent) {
     }
     return decision;
   }
-  const failEvidence = results => (resources && state.resources ? compactReceipts(results,resources) : results).filter(r => !r.passed).map(r => JSON.stringify(r)).join('\n');
+  const failEvidence = results => compactReceipts(results,{outputChars:Math.min(1500,resources?.outputChars||1500)})
+    .filter(r=>!r.passed).map(({id,code,output})=>JSON.stringify({id,code,output})).join('\n');
   const activeWave=()=>state.parallel?.activeWave==null?null:state.parallel.waves[state.parallel.activeWave];
   async function prepareWave(indices) {
     const wave={id:state.parallel.waves.length+1,base:state.expectedHead,status:'preparing',workers:[],startedAt:now()};
@@ -406,6 +459,7 @@ function session(project, state, onEvent) {
     assert(paths.length===worker.paths.length && paths.every(p=>worker.paths.includes(p)),'Integrated paths differ from the prepared patch.');
     await assertAllowed(state);
     assertPathScope(state.tasks[worker.index],paths);
+    checkpointTree('task',await git(state.worktree,'write-tree'));
     worker.status='applied';
     state.inFlight=null;
     await save();
@@ -423,7 +477,7 @@ function session(project, state, onEvent) {
       if(!onEvent) console.log('Task:', current.title);
       while (true) {
         const resumeReview = state.resumeReview?.stage === 'task' ? state.resumeReview : null;
-        if (!resumeReview) {
+        if (!resumeReview && (state.pending?.stage!=='task' || state.pending.repair)) {
           assert(state.attempt < state.config.limits.maxAttemptsPerTask, 'Repair limit reached for task: ' + current.title);
           await assertAllowed(state);
           state.attempt++;
@@ -442,8 +496,11 @@ function session(project, state, onEvent) {
         const paths = await changedPaths(state.worktree);
         assertPathScope(current,paths);
         // No-op tasks can be legitimate, but still must pass gates and an independent reviewer.
-        await git(state.worktree, 'add', '-A');
+        if (state.pending?.stage==='task') await assertSnapshot(state,state.pending.tree);
+        else await git(state.worktree, 'add', '-A');
         const tree = await git(state.worktree, 'write-tree');
+        const pending=checkpointTree('task',tree);
+        await save();
         checkCandidate(state.taskIndex,tree);
         const domains = classify(current.domains,paths);
         const criteria = criteriaFor(current,state.taskIndex);
@@ -458,6 +515,7 @@ function session(project, state, onEvent) {
         await assertSnapshot(state, tree);
         if (checks.some(r => !r.passed)) {
           state.feedback = 'Required check failed. Fix root cause without weakening tests. ' + failEvidence(checks);
+          pending.repair=true;
           await incident('task-check',state.feedback,tree,domains,checks);
           await save();
           continue;
@@ -465,13 +523,16 @@ function session(project, state, onEvent) {
         assert(!verification.missingGate,verification.blockReason);
         assert(criteria.every(c => c.scope === 'inspection' || checks.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable for task; configure an applicable gate.');
         await assertRuntimeArtifacts(checks);
-        const review = state.execution.mode==='Direct' ? await directCheck(paths,tree,criteria,checks) : await agent('reviewer', { goal: state.goal, context: await scopedContext(domains), domains, task: current, criteria, checks, feedback:state.feedback });
+        assert(!state.incidents.some(i=>i.kind==='task-review' && i.taskIndex===state.taskIndex && i.tree===tree && !i.resolvedBy),
+          'Repeated failure on unchanged candidate; review would repeat without progress.');
+        const review = savedReview(pending,criteria,checks) || (state.execution.mode==='Direct' ? await directCheck(paths,tree,criteria,checks) : await agent('reviewer', { goal: state.goal, context: await scopedContext(domains), domains, task: current, criteria, checks, feedback:state.feedback }));
         await assertSnapshot(state, tree);
         await assertRuntimeArtifacts(checks);
         if (review.verdict === 'blocked') throw new Blocked(review.findings.join('\n'));
         const rejection = evidenceError(criteria,review,checks);
         if (rejection) {
           state.feedback = 'Independent review rejected the change: ' + rejection;
+          delete state.pending;
           await incident('task-review',state.feedback,tree,domains);
           await save();
           continue;
@@ -497,6 +558,7 @@ function session(project, state, onEvent) {
             wave.status='integrated';wave.completedAt=now();state.parallel.activeWave=null;
           }
         }
+        delete state.pending;
         state.taskIndex++;
         state.attempt = 0;
         state.feedback = '';
@@ -514,6 +576,8 @@ function session(project, state, onEvent) {
     state.presentationFiles=baseDiff;
     assert(!protectedChanges(baseDiff, state.config).length, 'Final branch contains protected changes.');
     const tree = await git(state.worktree, 'write-tree');
+    const pending=checkpointTree('final',tree);
+    await save();
     checkCandidate(null,tree);
     const domains = classify(state.tasks.flatMap(t => t.domains),baseDiff);
     const verification = verificationDecision(baseDiff,domains);
@@ -540,8 +604,8 @@ function session(project, state, onEvent) {
       state.finalEvidence=evidence;
       return null;
     }
-    const review = await agent('reviewer', {
-      goal: state.goal, context: await scopedContext(domains), domains, criteria, feedback:state.incidents.filter(i => !i.resolvedBy).map(i => i.message), final: true,
+    const review = savedReview(pending,criteria,receipts) || await agent('reviewer', {
+      goal: state.goal, context: await scopedContext(domains), domains, criteria, feedback:[...state.incidents.filter(i=>!i.resolvedBy).map(i=>i.message.slice(-1000)),...(state.feedback?[state.feedback]:[])], final: true,
       task: { baseCommit: state.base, candidateCommit: state.expectedHead, plannedTasks: state.tasks, completed: state.completed, discoveryCandidates:state.supervision?.findings.filter(f=>f.disposition==='in-scope') }, checks:receipts
     });
     await assertSnapshot(state, tree);
@@ -630,11 +694,18 @@ function session(project, state, onEvent) {
       await save();
       started=true;
       emit('run.started',{});
+      if (state.recovery) {
+        emit('run.resumed',state.recovery);
+        delete state.recovery;
+      }
       previousPhase=state.phase;
       emit('phase.started',{phase:state.phase.startsWith('task:')?'task':state.phase});
       await checkCandidateIdentity(project,state);
       await assertAllowed(state);
       catalog = await discoverImpact(state.worktree,state.base,state.config,project.root);
+      const rulesKey=fingerprintOf(catalog.rules);
+      assert(!state.rulesKey || state.rulesKey===rulesKey,'Project rules changed. Revalidate the saved task and policy.');
+      state.rulesKey=rulesKey;
       limits = {...limitsFor(state.goal,catalog.rules),browserNeeded:browserTaskRequired(state.goal)};
       const policy = verificationDecision([],classify(state.goal.domains || []));
       state.verification.constraints = policy.constraints;
@@ -701,10 +772,28 @@ function session(project, state, onEvent) {
       if (!state.tasks.length) {
         state.phase = 'planning';
         await save();
-        const plan = await agent(state.parallel?'parallelPlanner':'planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:gateCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
+        const plan = state.pendingPlan || await agent(state.parallel?'parallelPlanner':'planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:gateCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
         await assertBranch(state);
         assert(await clean(state.worktree), 'Read-only planner changed the worktree.');
         if (plan.status === 'blocked') throw new Blocked(plan.question);
+        delete state.pendingPlan;
+        if (state.parallel && plan.tasks.length>state.config.limits.maxTasks &&
+            plan.tasks.every(t=>isDeepStrictEqual(t,plan.tasks[0]) && !t.dependsOn.length)) {
+          // Collapse a redundant graph only when the original goal independently
+          // qualifies for exact mechanical verification, with identical scope.
+          const local=executionRoute({...state,parallel:null},catalog);
+          const first=plan.tasks[0];
+          if (local.mode==='Direct' && (local.proof.replace || local.proof.property) &&
+              isDeepStrictEqual(first.paths,local.task.paths) && !first.goalCriteria.length &&
+              isDeepStrictEqual(first.acceptance,local.task.acceptance) &&
+              first.domains.every(d=>local.task.domains.includes(d))) {
+            state.parallel.disabled=true;
+            state.execution={...local,noCommit:state.execution.noCommit,selectedSkills:state.execution.selectedSkills,
+              fallback:'Duplicate parallel tasks exceed the task cap'};
+            plan.tasks=[local.task];
+            emit('execution.fallback',{mode:'Direct',reason:state.execution.fallback});
+          }
+        }
         assert(plan.tasks.length <= state.config.limits.maxTasks, 'Plan exceeds configured task cap; narrow the goal.');
         const covered = new Set(plan.tasks.flatMap(t => t.goalCriteria));
         assert([...covered].every(i => i <= state.goal.acceptance.length) && state.goal.acceptance.every((_,i) => covered.has(i+1)), 'Plan does not cover every owner acceptance criterion; revise plan.');
@@ -716,6 +805,7 @@ function session(project, state, onEvent) {
         await processTasks();
         if (await checkpoint()) continue;
         const failure = await finalGate();
+        delete state.pending;
         if (!failure) break;
         assert(state.execution.mode!=='Direct',failure);
         assert(state.tasks.length < state.config.limits.maxTasks, failure + '\nTask budget exhausted.');
@@ -776,6 +866,40 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
     return await s.run();
   } finally { await release(); }
 }
+// A correction belongs to the owner checkout. Never copy a changed config
+// into the candidate or silently replace its provider, limits or permissions.
+async function reconcilePolicy(project,state) {
+  const root=project.root;
+  assert(await clean(root),'Owner checkout changed. Commit only the approved verification correction before resume.');
+  const head=await git(root,'rev-parse','HEAD');
+  const previous=state.policyHead || state.base;
+  if (head===previous) return false;
+  const paths=await git(root,'diff','--no-renames','--name-only',previous,head);
+  assert(paths==='.autodev/config.json' && await git(root,'merge-base',previous,head)===previous,
+    'Owner source or policy changed outside verification. Revalidate the candidate before continuing.');
+  const read=async ref=>validateConfig(JSON.parse(await git(root,'show',ref+':.autodev/config.json')));
+  const before=await read(previous), after=await read(head);
+  const invariant=c=>({...c,checks:null,quality:{...c.quality,gates:null}});
+  assert(isDeepStrictEqual(invariant(before),invariant(after)), 'Incompatible provider, budget, setup or safety policy change.');
+  const gates=c=>c.quality?.gates || [];
+  const taskPolicy=c=>[c.checks.task,gates(c).filter(g=>g.stage!=='final')];
+  assert(!state.completed.length || isDeepStrictEqual(taskPolicy(before),taskPolicy(after)),
+    'Task gates changed after acceptance. Revalidate completed tasks before continuing.');
+  for (const stage of ['task','final']) assert(after.checks[stage].length>=before.checks[stage].length,'Required checks cannot be removed on resume.');
+  for (const g of gates(before)) {
+    const next=gates(after).find(n=>n.id===g.id);
+    assert(next && isDeepStrictEqual({...g,argv:next.argv},next),'Cannot remove or rescope an existing gate during recovery.');
+  }
+  assert(isDeepStrictEqual(gates(before).filter(g=>g.runtime),gates(after).filter(g=>g.runtime)),
+    'Runtime environment changed. Fresh evidence required.');
+  state.config=validateConfig({...state.config,checks:after.checks,quality:after.quality});
+  state.policyHead=head;
+  // A corrected task command needs a new receipt on the existing implementation.
+  if (state.pending?.repair && !isDeepStrictEqual(taskPolicy(before),taskPolicy(after))) delete state.pending.repair;
+  delete state.resumeReview;
+  return true;
+}
+
 export async function resumeRun(project, id, answer, {onEvent} = {}) {
   const release = await acquireLock(project);
   try {
@@ -790,6 +914,7 @@ export async function resumeRun(project, id, answer, {onEvent} = {}) {
     }
     assert(state.id === id && state.branch === 'autodev/'+id, 'Saved candidate identity differs from run ID. Inspect the original checkout.');
     const canonical = await checkCandidateIdentity(project,state);
+    const corrected=await reconcilePolicy(project,state);
     if (state.unknownUsageCalls === 1 && ['planner','developer','reviewer'].includes(state.agentUsage?.at(-1)?.role)) {
       const directory = runDir(project,id);
       const role = state.agentUsage.at(-1).role;
@@ -829,7 +954,11 @@ export async function resumeRun(project, id, answer, {onEvent} = {}) {
     state.worktree = canonical;
     // A previously staged, verified snapshot may be resumed. Never fold fresh
     // user edits into a repair or overwrite them with a developer dispatch.
-    if (!await clean(canonical)) {
+    const savedTree=state.pending?.tree || state.partialTree;
+    if (state.pending) assert(state.pending.key===fingerprintOf([state.pending.stage,state.taskIndex,state.expectedHead,state.tasks,state.pending.tree]),
+      'Checkpoint scope changed. Inspect the saved plan and candidate before resuming.');
+    if (savedTree) await assertSnapshot(state,savedTree);
+    else if (!await clean(canonical)) {
       const gate = state.gateHistory.at(-1);
       if (!gate?.tree || gate.stage !== 'task') {
         throw new WorkspaceError('Unverified candidate edits', 'Inspect and preserve the changes before resuming.');
@@ -846,7 +975,13 @@ export async function resumeRun(project, id, answer, {onEvent} = {}) {
       state.parallel.disabled=true;
     }
     const s = session(project, state, onEvent);
-    state.feedback = [state.feedback, state.question, 'Owner guidance: ' + answer].filter(Boolean).join('\n');
+    const reason=corrected?'verification policy corrected':state.partialTree?'partial edits preserved':state.pending?'candidate snapshot retained':'resume from saved plan or decision';
+    const recovery={reason,stage:state.pending?.stage || state.phase.split(':')[0],taskIndex:state.taskIndex,call:state.agentCalls};
+    (state.recoveries??=[]).push(recovery);
+    const feedback=(state.feedback || '').split('\nOwner guidance: ')[0];
+    state.feedback=[feedback.startsWith('Owner guidance: ')?'':feedback.slice(-1500),'Owner guidance: '+answer.trim()].filter(Boolean).join('\n');
+    if (state.partialTree) state.feedback+='\nContinue from retained partial edits. Inspect git diff HEAD before editing.';
+    state.recovery=recovery;
     // Never reset cumulative call/token/time/attempt limits silently.
     await s.save();
     return await s.run();

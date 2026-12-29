@@ -27,7 +27,7 @@ export function codexUsage(stdout) {
   const tools = new Set();
   const skillsUsed = new Set();
   const legacyTools = new Set();
-  let anonymous = 0;
+
   for (const line of stdout.split('\n')) {
     let event;
     try { event = JSON.parse(line); } catch { continue; }
@@ -35,7 +35,9 @@ export function codexUsage(stdout) {
     if (event.type === 'item.started' && event.item?.type === 'tool_call') tools.add(event.item.id ?? `anonymous-${tools.size}`);
     if (event.type === 'item.started' && ['command_execution','file_change','mcp_tool_call','web_search'].includes(event.item?.type)) legacyTools.add(event.item.id ?? `anonymous-${legacyTools.size}`);
     if (event.type !== 'turn.completed') continue;
-    const id = event.turn_id ?? `anonymous-${anonymous++}`;
+    // One invocation has one terminal turn. Identical anonymous replays
+    // are harmless, conflicting receipts still invalidate accounting.
+    const id = event.turn_id == null ? null : String(event.turn_id);
     const previous = terminal.get(id);
     if (previous && JSON.stringify(previous) !== JSON.stringify(event.usage)) terminal.set(id, null);
     else if (!terminal.has(id)) terminal.set(id, event.usage);
@@ -48,4 +50,11 @@ export function codexUsage(stdout) {
   if (known && u.cached_input_tokens !== undefined) details.cachedInputTokens = u.cached_input_tokens;
   if (known && u.reasoning_output_tokens !== undefined) details.reasoningOutputTokens = u.reasoning_output_tokens;
   return { ...(skillsUsed.size?{skillsUsed:[...skillsUsed]}:{}), usage: { tokens: known ? u.input_tokens + u.output_tokens : 0, known }, details, toolCalls: tools.size || legacyTools.size };
+}
+
+export function usageTotals(calls=[]) {
+  const measured=calls.filter(c=>!c.admissionDenied);
+  const sum=field=>measured.length && measured.every(c=>c.known && count(c[field]))
+    ? measured.reduce((n,c)=>n+c[field],0) : null;
+  return {input:sum('inputTokens'),cached:sum('cachedInputTokens'),output:sum('outputTokens')};
 }

@@ -5,6 +5,18 @@ const path = args[args.indexOf('--output-last-message') + 1];
 const prompt = args.at(-1);
 const scenario = JSON.parse(await readFile('scenario.json','utf8')).scenario;
 const props = schema.properties;
+if (scenario==='partial-provider' && props.summary) {
+  if (await readFile('feature.txt','utf8')==='old') {
+    await writeFile('feature.txt','partial');
+    console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}}));
+    process.exit(1);
+  }
+  if (!prompt.includes('retained partial edits')) throw Error('Missing continuation instruction');
+}
+if (scenario==='review-outage' && props.verdict && !prompt.includes('FINAL goal-level') && !prompt.includes('provider restored')) {
+  console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:10,output_tokens:5}}));
+  process.exit(1);
+}
 if (scenario === 'cancel') await new Promise(resolve=>setTimeout(resolve,10000));
 if (scenario === 'text-contract') {
   if (props.tasks && (!prompt.includes('Plan only.') || !prompt.includes('Set goalCriteria to []'))) throw new Error('Missing planning contract');
@@ -32,6 +44,10 @@ if (props.findings && !props.verdict) {
   const extension={title:scenario === 'supervisor-duplicate'?'Fix feature':'Verify follow-up',description:'Complete the original goal',kind:'test',domains:[],goalCriteria:[],acceptance:[{description:'feature remains ok',scope:'inspection'}]};
   const extend=['supervised-extend','supervisor-duplicate','supervisor-limit'].includes(scenario) && checkpoint.plannedTasks.length===1;
   result=scenario === 'supervisor-blocked' ? {action:'blocked',reason:'Product decision needed',tasks:[],question:'Approve expected value?'} : {action:extend?'extend':'finish',reason:extend?'Additional validation necessary':'Ready for final checks',tasks:extend?[extension]:[],question:''};
+} else if (scenario==='route-css' && props.tasks?.items?.properties?.dependsOn) {
+  const title=JSON.parse(prompt.split('Goal: ')[1].split('\nProject context:')[0]).title;
+  const task={title,description:title,kind:'fix',domains:['ui'],goalCriteria:[],acceptance:[{description:title,scope:'inspection'}],paths:['cart.css'],dependsOn:[]};
+  result={status:'ready',question:'',tasks:[task,task]};
 } else if (props.tasks?.items?.properties?.dependsOn) {
   const task=(title,file,dependsOn=[])=>({title,description:'Set '+file+' to ok',kind:'fix',domains:[],goalCriteria:[],acceptance:[{description:file+' equals ok',scope:'inspection'}],paths:[file],dependsOn});
   result={status:'ready',question:'',tasks:[task('First','feature.txt'),task('Second',scenario==='parallel-overlap'?'feature.txt':'second.txt',scenario==='parallel-dependent'?[1]:scenario==='parallel-invalid'?[2]:[])]};

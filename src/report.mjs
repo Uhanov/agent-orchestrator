@@ -4,6 +4,10 @@ export function renderReport(s) {
   const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, ''];
   if (s.execution) lines.push('- Execution: '+oneLine(s.execution.mode)+' — '+oneLine(s.execution.reason),
     '- Skills selected: '+s.execution.selectedSkills.join(', '));
+  for (const recovery of s.recoveries || []) lines.push('- Resume after call '+recovery.call+' — '+oneLine(recovery.reason));
+  if (s.execution?.fallback) lines.push('- Direct fallback — '+oneLine(s.execution.fallback));
+  if (s.pending) lines.push('- Retained '+s.pending.stage+' snapshot '+s.pending.tree+' with '+Object.keys(s.pending.passed).length+' reusable checks.');
+  if (s.partialTree) lines.push('- Partial implementation retained at tree '+s.partialTree);
   if (s.agentUsage?.length) {
     lines.push('- Budget consumed: '+s.budgetTokens+'/'+s.config.limits.maxReportedTokens, '', '## Agent usage');
     for (const c of s.agentUsage) lines.push(`- Call ${c.n} ${c.role}: input ${c.inputTokens ?? 'unknown'}, cached input ${c.cachedInputTokens ?? 'unknown'}, output ${c.outputTokens ?? 'unknown'}, reasoning ${c.reasoningOutputTokens ?? 'unknown'}, budget ${c.budgetTokens}, tools ${c.toolCalls ?? 'unknown'}, duration ${c.elapsedMs} ms, prompt bytes ${c.promptBytes ?? "unknown"}, supplied skills ${c.skillsSupplied?.map(x=>x.id).join(", ") || "none"}, provider-confirmed use ${c.skillsUsed?.join(", ") || "unconfirmed"}`);

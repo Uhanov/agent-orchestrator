@@ -38,10 +38,12 @@ At the start of stabilization the engine combined admission, role dispatch, veri
 - Reuse model tiers, verification receipts and provider accounting. Report the choice before dispatch and distinguish skill selection, supply and provider-confirmed use.
 - [Cart fixtures](../test/fixtures/reliability/README.md) measure calls, phase starts and prompt bytes. The local comparison does not establish model-token savings or production readiness.
 
-### 5. Progress and recovery
+### 5. Recovery, Fallback & Token Efficiency — local verification complete
 
-- Persist completed stages in existing run state. Compare task, tree, error and receipt fingerprints before another call. Stop repeated failures without progress. Reuse plans on developer failure and support same-run recovery after validated owner changes.
-- Permit bounded Direct fallback only for classified internal failures with unchanged authorized scope, sufficient evidence and remaining budget. Never bypass denial, unknown usage, ambiguous operations, security policy or mandatory review.
+- Resume from the saved plan, staged implementation, matching check receipts and validated review. Retain metered partial edits and reject changed candidate identity or scope. Support committed verification-only corrections within the original run.
+- Collapse redundant parallel tasks only with an independently provable Direct edit and identical scope. Preserve all policy, reviewer, provider and budget boundaries. Detect unchanged requests and stalled repairs.
+- Distinguish provider input, cached subset, output and raw totals from weighted consumption. Report recovery status and next action without exposing raw logs. Stop when required evidence is complete.
+- The [paired pilot protocol](../test/fixtures/reliability/README.md#paid-pilot-after-budget-approval) is prepared. No real-provider runs or full stabilization regression have been authorized in this stage.
 
 ### 6. Paired real-provider acceptance
 
