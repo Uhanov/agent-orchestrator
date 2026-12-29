@@ -168,6 +168,8 @@ Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-sk
 
 - Full local acceptance passed once: `npm test` 149/149 and `npm run check`.
 - Prepared two isolated cart fixture copies with identical base commit `64e4174e83d537c166d60662e369eea5d7bfd190`.
-- The first direct arm stopped at CLI argument parsing. Installed Codex `0.180.0-alpha.5.1` rejected `--ask-for-approval` before provider dispatch. No model request or usage was recorded. No retry or Orchestrator arm ran.
-- The one-pair authorization has been consumed by the failed pilot attempt. Obtain fresh owner authorization before changing CLI flags or attempting another pair.
+- Help inspection confirmed `--ask-for-approval` is global and must precede `exec`; `--sandbox`, `--cd`, and `--model` are available on `exec`. `--effort` is absent from top-level help. The prepared copies use the installed profile (`gpt-6-luna`, low) without passing unsupported effort placement.
+- Codex argument compatibility now derives supported flag locations from installed help output, caches those capabilities during a process, and blocks before model dispatch when required controls are unavailable. A focused regression test passed 2/2.
+- The corrected direct command was accepted by argument parsing but stopped before provider dispatch because the execution environment denied access to `/Users/slava/.codex/memories_1.sqlite` (`Operation not permitted`). No model request or usage was recorded. The Orchestrator arm did not run.
+- Stop the pilot here as requested. Resolve local Codex state access and obtain fresh authorization before another attempt.
 - Direct Mode, Standard, Full and whole-system real-world readiness remain unproven.

@@ -1,6 +1,6 @@
 # Agent Orchestrator
 
-**Architecture stabilization is in progress.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. Routing and optional skill selection run locally before model dispatch. The first authorized real-provider pilot stopped at local CLI argument parsing before any provider request. See the [stage 6 record](docs/ROADMAP.md) and [fixture protocol](test/fixtures/reliability/README.md). Direct Mode has no real-provider acceptance result.
+**Architecture stabilization is in progress.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. Routing and optional skill selection run locally before model dispatch. The authorized real-provider pilot is blocked by local Codex state database access before provider dispatch. Direct Mode has no real-provider acceptance result.
 
 
 **Describe an outcome. Let agents manage the development loop. Retain control of the result.**

@@ -6,11 +6,11 @@ CSS and UI checks here are source and markup smoke checks. For acceptance requir
 
 ## Paid pilot after budget approval
 
-**Status — halted before provider dispatch.** On 2026-12-29, after owner approval for one pair and a 20,000 token total ceiling, the first arm stopped because the installed Codex CLI rejected `--ask-for-approval`. There was no provider invocation and no measured usage. No retry occurred. Do not run this protocol again without fresh owner authorization and a corrected, reviewed CLI command.
+**Status — halted before provider dispatch.** On 2026-12-29, after owner approval for one pair and a 20,000 token total ceiling, the first command was rejected because `--ask-for-approval` was placed after `exec`. Help inspection corrected its placement and added a cached compatibility preflight. The corrected direct command then stopped before provider dispatch because the environment denied access to `/Users/slava/.codex/memories_1.sqlite` (`Operation not permitted`). No provider usage was recorded, no Orchestrator arm ran, and no retry occurred. Resolve local Codex state access and obtain fresh authorization before another attempt.
 
 Before that failed command, both fixture copies were committed identically at `64e4174e83d537c166d60662e369eea5d7bfd190`. Model was configured as `gpt-6-luna`, reasoning effort `low`, sandbox `workspace-write`, multi-agent disabled, and the same objective UI check was configured. The attempted command was rejected locally, so model, reasoning, permissions and usage were never validated on a provider request.
 
-**Status — not started.** Record owner approval for the provider, model, maximum total and per-arm calls, time, weighted and raw token thresholds and monetary ceiling if applicable. Budget checks between calls cannot cap a running provider response. If a hard spending ceiling is required, use a provider-enforced limit or keep the pilot paused.
+Prepared copies share commit `b282005c25752989295daa56b63ee8d6483d923f`. The attempted direct command used global `--ask-for-approval never` before `exec`, `--no-subagents`, `workspace-write`, the local checkout and the agreed prompt. It failed while initializing local Codex state. Measured provider tokens are zero.
 
 1. Start with one paired source-only CSS edit on fresh identical commits. Record the base, provider version, model, permissions and allowed checks. Alternate which arm goes first.
 2. Run the independent assertion in both arms. Record all interventions including setup, manual retries and configuration corrections. Preserve blocked outcomes. Compare the phase and tool logs only after both arms finish.

@@ -3,6 +3,37 @@ import { join } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execute, passed } from './process.mjs';
 
+const codexCapabilities=new Map();
+export async function inspectCodexCLI(command,cwd) {
+  const key=JSON.stringify(command);
+  if(codexCapabilities.has(key)) return codexCapabilities.get(key);
+  const top=await execute([...command,'--help'],{cwd,timeoutMs:10000,maxBytes:128*1024});
+  const exec=await execute([...command,'exec','--help'],{cwd,timeoutMs:10000,maxBytes:128*1024});
+  if(!passed(top)||!passed(exec)) throw new Error('Codex CLI compatibility preflight could not read help output.');
+  const globalText=top.stdout+top.stderr,execText=exec.stdout+exec.stderr;
+  const has=(text,name)=>new RegExp('(?:^|\\n)\\s*(?:-[^\\n,]+,\\s*)?--'+name+'(?:[ <=>]|$)','m').test(text);
+  const flags={approval:has(globalText,'ask-for-approval')?'global':has(execText,'ask-for-approval')?'exec':null,
+    sandbox:has(execText,'sandbox')?'exec':has(globalText,'sandbox')?'global':null,
+    cwd:has(execText,'cd')?'exec':has(globalText,'cd')?'global':null,
+    model:has(execText,'model')?'exec':has(globalText,'model')?'global':null};
+  if (!flags.approval || !flags.sandbox || !flags.cwd || !flags.model)
+    throw new Error('Codex CLI lacks required approval, sandbox, workspace or model arguments.');
+  const result={version:(await execute([...command,'--version'],{cwd,timeoutMs:10000,maxBytes:8192})).stdout.trim(),flags};
+  codexCapabilities.set(key,result);
+  return result;
+}
+export function codexArgumentPrefix(command,capabilities,{sandbox='workspace-write',cwd='',model}={}) {
+  const prefix=[...command];
+  for (const [name,value,location] of [
+    ['ask-for-approval','never',capabilities.flags.approval],
+    ['sandbox',sandbox,capabilities.flags.sandbox],
+    ['cd',cwd,capabilities.flags.cwd],
+    ['model',model,capabilities.flags.model]
+  ]) {
+    if (location==='global' && value) prefix.push('--'+name,value);
+  }
+  return [...prefix,'exec'];
+}
 export const REQUIRED_CAPABILITIES=['read-only','workspace-write','structured-output','usage-reporting'];
 export function validateProvider(provider,validArgv) {
   if(provider===undefined) return;
