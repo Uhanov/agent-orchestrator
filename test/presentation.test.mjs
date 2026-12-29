@@ -38,3 +38,15 @@ test('ANSI color is restricted to terminal activity on TTY',()=>{
     else assert.doesNotMatch(lines.join(''),/\x1b/);
   }
 });
+
+test('chat distinguishes routing and supplied guidance from confirmed skill use',()=>{
+  const lines=[];
+  const chat=presenter('chat',line=>lines.push(line));
+  const run={...state,execution:{mode:'Direct',selectedSkills:['layout']},
+    agentUsage:[{n:1,role:'developer',skillsSupplied:[{id:'layout',sha256:'private-hash'}]}]};
+  chat.emit(event(project,run,'execution.selected',{mode:'Direct',reason:'Local edit',roles:'developer',model:'provider default',skills:'layout',policy:'adaptive',profile:'targeted'}));
+  chat.emit(event(project,run,'run.snapshot'));
+  assert.match(lines[0],/Direct.*Local edit.*developer.*provider default.*layout.*adaptive/);
+  assert.match(lines.at(-1),/Supplied: layout.*use: unconfirmed/);
+  assert.doesNotMatch(lines.join(' '),/private-hash/);
+});

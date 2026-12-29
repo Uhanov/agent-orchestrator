@@ -1,4 +1,4 @@
-import { discoverImpact, applyImpact, limitsFor, forbidden } from './impact.mjs';
+import { affectedTests, focusedGates, discoverImpact, applyImpact, limitsFor, forbidden } from './impact.mjs';
 import { event, safeText } from './presentation.mjs';
 import { modelFor } from './providers.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
@@ -14,12 +14,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { execute, git, passed } from './process.mjs';
 import { atomicJson, readJson, validateConfig, getContext, selectGoal, runDir, acquireLock, listRuns } from './project.mjs';
 import { callProvider, rolePrompt, COMMIT_KINDS } from './roles.mjs';
-import { classify, selectGates, criteriaFor, finalCriteria, evidenceError, contextFiles } from './quality.mjs';
+import { directEvidence, classify, selectGates, criteriaFor, finalCriteria, evidenceError, contextFiles } from './quality.mjs';
 import { runRuntimeGate, assertRuntimeArtifacts } from './qa.mjs';
 import { supervisionConfig, verifyFindings, validateExtension } from './supervisor.mjs';
 import { chooseWave, assertPathScope, makePatch, applyPatch } from './scheduler.mjs';
 import { applyPreferences } from './preferences.mjs';
-import { resourceConfig, route, createResourceState, recordCall, rejectCandidate, repeatedCandidate, recordAdvisories, compactReceipts, resourcePrompt } from './resources.mjs';
+import { executionRoute, resourceConfig, route, createResourceState, recordCall, rejectCandidate, repeatedCandidate, recordAdvisories, compactReceipts, resourcePrompt } from './resources.mjs';
 import { selectVerificationProfile, profileIncludes, parseVerificationConstraints } from './verification.mjs';
 import { browserTaskRequired, configuredBrowserCoverage } from './browser.mjs';
 
@@ -35,7 +35,7 @@ export async function changedPaths(cwd, base = 'HEAD') {
   return [...new Set([...zeroPaths(await git(cwd, 'diff', '--name-only', '--no-renames', '-z', base, '--')), ...zeroPaths(await git(cwd, 'ls-files', '--others', '--exclude-standard', '-z'))])];
 }
 export function protectedChanges(paths, config) {
-  const builtIn = ['.autodev', '.gitmodules', 'AGENTS.md', 'tools/agent-orchestrator', 'tools/agent-skills'];
+  const builtIn = ['.autodev', '.gitmodules', 'AGENTS.md', 'tools/agent-orchestrator', 'tools/agent-skills', '.agents/skills'];
   const manifests = new Set(['package.json','package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','yarn.lock','bun.lock','bun.lockb','Cargo.toml','Cargo.lock','go.mod','go.sum','pyproject.toml','poetry.lock','uv.lock','Pipfile','Pipfile.lock','Gemfile','Gemfile.lock']);
   return paths.filter(path => [...builtIn, ...config.protectedPaths].some(p => path === p || path.startsWith(p + '/')) || path.split('/').some(s => s === 'AGENTS.md' || s === '.git' || s.startsWith('.env') || manifests.has(s) || /^requirements.*\.txt$/.test(s)));
 }
@@ -56,7 +56,23 @@ async function assertSnapshot(state, tree) {
 }
 
 function session(project, state, onEvent) {
-  let catalog, limits;
+  let catalog, limits, selectedSkills;
+  async function directCheck(paths,tree,criteria,checks) {
+    const {proof,task} = state.execution;
+    const path = task.paths[0];
+    assert(paths.length===1 && paths[0]===path && criteria.length===1,'Direct requires exactly one changed target.');
+    const contents = async ref=>{
+      const entry=await git(state.worktree,'ls-tree',ref,'--',path);
+      assert(/^100(?:644|755) blob /.test(entry),'Direct requires a regular tracked file.');
+      const result=await execute(['git','show',ref+':'+path],{cwd:state.worktree});
+      assert(passed(result),'Unable to inspect Direct target.');
+      return {mode:entry.slice(0,6),text:result.stdout};
+    };
+    const before=await contents(state.base), after=await contents(tree);
+    const evidence=directEvidence(proof,criteria[0],before.text,after.text,checks);
+    assert(before.mode===after.mode && evidence,'Direct could not verify the exact edit or its focused evidence. Inspect the candidate.');
+    return {verdict:'pass',evidence:[evidence],findings:[]};
+  }
   const focusedCache = new Map();
   const directory = runDir(project, state.id);
   let previousPhase, started = false;
@@ -93,7 +109,8 @@ function session(project, state, onEvent) {
   async function invoke(role,params,cwd,n) {
     let config=state.config, telemetry, prompt;
     const policy = selectVerificationProfile(config,{rules:catalog.rules,goal:state.goal,tasks:state.tasks,domains:params.domains});
-    const compact = config.verification?.mode === 'targeted' || selectVerificationProfile(config,{rules:catalog.rules,goal:state.goal}).selectedProfile === 'targeted';
+    const compact = state.execution?.mode==='Direct' || config.verification?.mode === 'targeted' || selectVerificationProfile(config,{rules:catalog.rules,goal:state.goal}).selectedProfile === 'targeted';
+    if (role==='developer' && state.execution?.mode==='Direct') params={...params,direct:true};
     // Receipts retain identifiers, commands, results and evidence paths; trim verbose logs for every role.
     params = {...params,checks:compactReceipts(params.checks,{outputChars:1500}),baseline:compactReceipts(params.baseline,{outputChars:1500})};
     if (compact && role === 'reviewer' && params.final && params.task?.completed) {
@@ -106,7 +123,7 @@ function session(project, state, onEvent) {
       const prior=state.resources.calls.filter(c=>c.taskIndex===taskIndex && taskIndex!==null);
       const levels=['low','medium','high','critical'];
       const minimumLevel=prior.reduce((l,c)=>levels.indexOf(c.level)>levels.indexOf(l)?c.level:l,'low');
-      const selected=route(resources,{role,task,domains:params.domains,paths,goal:state.goal,attempt:params.resourceTaskIndex!=null?1:Math.max(1,state.attempt),minimumLevel});
+      const selected=route(resources,{role,task,domains:params.domains,paths,goal:state.goal,attempt:params.resourceTaskIndex!=null || !state.incidents.some(i=>i.taskIndex===taskIndex && !i.resolvedBy)?1:Math.max(1,state.attempt),minimumLevel});
       config={...config,codex:{...config.codex,models:{...config.codex.models,[role]:selected.model}}};
       prompt=rolePrompt(role,{...params,checks:compactReceipts(params.checks,resources),baseline:compactReceipts(params.baseline,resources)})+resourcePrompt(resources);
       if(role==='reviewer') prompt+='\nReturn advisories separately (at most 20 short optional suggestions). Findings are only mandatory defects or missing evidence; do not hide any mandatory defect in advisories. Pass still requires every mandatory criterion verified and zero findings.';
@@ -114,13 +131,14 @@ function session(project, state, onEvent) {
     } else prompt=rolePrompt(role,params);
     prompt += '\nMaximum verification profile: '+policy.maxProfile+'.';
     if (compact) prompt += '\nRead only files relevant to this task and its acceptance. Use targeted searches and line ranges.';
-    const specialist=await skillContext(project.root,config.skills,role,params);
+    const specialist=role==='developer' && state.execution?.task && state.taskIndex===0 && selectedSkills
+      ? selectedSkills : await skillContext(project.root,config.skills,role,params,catalog.skillFiles);
     prompt+=specialist.prompt;
     if(telemetry) telemetry.promptChars=prompt.length;
     const started=Date.now();
     const model=modelFor(config,role) ?? null;
     activeCalls.set(n,{call:n,role,model:model===null?null:safeText(model),status:'Running',tokens:null});
-    emit('agent.started',{call:n,role,status:'Running',model:model===null?null:safeText(model)});
+    emit('agent.started',{call:n,role,...(specialist.skills.length?{skills:specialist.skills.map(s=>s.id).join(', ')}:{}),status:'Running',model:model===null?null:safeText(model)});
     let res;
     try {
       res=await callProvider({role,goal:state.goal,config,cwd,directory:join(directory,'logs',String(n).padStart(3,'0')+'-'+role),
@@ -132,7 +150,8 @@ function session(project, state, onEvent) {
     }
     const charged = budgetTokens(res.usage,res.usageDetails,config.tokenBudget);
     const outcome = res.error || !res.usage.known ? 'Failed' : res.value?.status==='blocked'||res.value?.verdict==='blocked'||res.value?.action==='blocked' ? 'Blocked' : 'Completed';
-    res.accounting = {n,role,...(specialist.skills.length?{skillsSupplied:specialist.skills}:{}),...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
+    const used=specialist.skills.filter(s=>res.skillsUsed?.includes(s.id)).map(s=>s.id);
+    res.accounting = {n,role,promptBytes:Buffer.byteLength(prompt),...(used.length?{skillsUsed:used}:{}),...(specialist.skills.length?{skillsSupplied:specialist.skills}:{}),...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
     if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:charged,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
     return res;
   }
@@ -188,6 +207,9 @@ function session(project, state, onEvent) {
     return getContext(project.root, [...state.config.contextFiles, ...files], {compact:state.config.verification?.mode === 'targeted'});
   }
   async function commands(kind, list, tree, workspace = state, verification) {
+    // A nested Node test runner otherwise skips every test and exits zero.
+    const env={...process.env};
+    delete env.NODE_TEST_CONTEXT;
     emit('verification.started',{stage:kind,count:list.length,...(verification?{profile:verification.selectedProfile}:{})});
     const results = [];
     try {
@@ -211,7 +233,7 @@ function session(project, state, onEvent) {
           const logName = String(seq).padStart(3,'0') + '-check-' + kind;
           result = gate.runtime
             ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
-            : await execute(argv,{cwd:workspace.worktree,timeoutMs,log:join(directory,'logs',logName+'.json')});
+            : await execute(argv,{cwd:workspace.worktree,env,timeoutMs,log:join(directory,'logs',logName+'.json')});
           if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
           state.inFlight = null;
           await save();
@@ -443,7 +465,7 @@ function session(project, state, onEvent) {
         assert(!verification.missingGate,verification.blockReason);
         assert(criteria.every(c => c.scope === 'inspection' || checks.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable for task; configure an applicable gate.');
         await assertRuntimeArtifacts(checks);
-        const review = await agent('reviewer', { goal: state.goal, context: await scopedContext(domains), domains, task: current, criteria, checks, feedback:state.feedback });
+        const review = state.execution.mode==='Direct' ? await directCheck(paths,tree,criteria,checks) : await agent('reviewer', { goal: state.goal, context: await scopedContext(domains), domains, task: current, criteria, checks, feedback:state.feedback });
         await assertSnapshot(state, tree);
         await assertRuntimeArtifacts(checks);
         if (review.verdict === 'blocked') throw new Blocked(review.findings.join('\n'));
@@ -455,6 +477,7 @@ function session(project, state, onEvent) {
           continue;
         }
         if (paths.length) {
+          assert(!state.execution.noCommit,'Owner prohibited commits. Candidate changes retained for inspection.');
           state.inFlight = 'commit';
           await save();
           await git(state.worktree, 'commit', '-m', (COMMIT_KINDS.includes(current.kind) ? current.kind : 'chore') + ': ' + current.title.replace(/[\r\n]/g, ' ').slice(0, 100));
@@ -509,6 +532,14 @@ function session(project, state, onEvent) {
     const receipts = [...new Map([...state.gateHistory.filter(h => h.stage === 'task' && h.tree === tree).flatMap(h => h.checks.filter(c => c.passed && !c.runtime)), ...checks].map(c => [c.id,c])).values()];
     assert(criteria.every(c => c.scope === 'inspection' || receipts.some(r => r.passed && r.scope === c.scope)), 'Required verification scope unavailable on final tree; configure an applicable final gate.');
     await assertRuntimeArtifacts(receipts);
+    const single=state.completed.length===1 && state.completed[0].tree===tree && !state.completed[0].noChanges;
+    if (state.execution.mode!=='Full' && single && (state.execution.mode==='Direct' || checks.every(c=>c.reused))) {
+      const evidence=state.completed[0].evidence;
+      assert(!evidenceError(criteria,{verdict:'pass',evidence},receipts),'Final evidence does not match the verified task.');
+      await assertRuntimeArtifacts(receipts);
+      state.finalEvidence=evidence;
+      return null;
+    }
     const review = await agent('reviewer', {
       goal: state.goal, context: await scopedContext(domains), domains, criteria, feedback:state.incidents.filter(i => !i.resolvedBy).map(i => i.message), final: true,
       task: { baseCommit: state.base, candidateCommit: state.expectedHead, plannedTasks: state.tasks, completed: state.completed, discoveryCandidates:state.supervision?.findings.filter(f=>f.disposition==='in-scope') }, checks:receipts
@@ -603,7 +634,7 @@ function session(project, state, onEvent) {
       emit('phase.started',{phase:state.phase.startsWith('task:')?'task':state.phase});
       await checkCandidateIdentity(project,state);
       await assertAllowed(state);
-      catalog = await discoverImpact(state.worktree,state.base,state.config);
+      catalog = await discoverImpact(state.worktree,state.base,state.config,project.root);
       limits = {...limitsFor(state.goal,catalog.rules),browserNeeded:browserTaskRequired(state.goal)};
       const policy = verificationDecision([],classify(state.goal.domains || []));
       state.verification.constraints = policy.constraints;
@@ -624,6 +655,47 @@ function session(project, state, onEvent) {
       // Verify the future writer before paying for discovery or a read-only plan.
       await checkTrackedFiles(state.worktree);
       await admit(state,'developer');
+      if (!state.execution) {
+        const route=executionRoute(state,catalog);
+        if (route.proof?.focused || route.proof?.gate) {
+          const chosen=verificationDecision(route.task.paths,route.task.domains);
+          const candidates=route.proof.gate
+            ? selectGates(state.config,'task',route.task.paths,route.task.domains,{profile:chosen.selectedProfile,adaptive:!!state.config.verification || chosen.constraints.length>0}).gates.filter(g=>g.id===route.proof.gate)
+            : focusedGates(catalog,await affectedTests(state.worktree,catalog,route.task.paths));
+          const eligible=candidates.filter(g=>!forbidden(g,chosen,limits,catalog.scripts));
+          delete route.proof.gate;
+          // Require an existing failing assertion before a test alone can
+          // replace independent review. An unrelated green suite proves nothing.
+          if (eligible.length===1 && await clean(state.worktree)) {
+            const tree=await git(state.worktree,'write-tree');
+            const baseline=await commands('baseline',eligible,tree,state,chosen);
+            recordGates('baseline',tree,route.task.domains,[],baseline,chosen);
+            if (baseline[0]?.code===1 && /AssertionError|ERR_ASSERTION|assertion failed/i.test(baseline[0].output))
+              route.proof.gate=eligible[0].id;
+          }
+          if (!route.proof.gate) {
+            route.mode='Standard';
+            route.roles.push('reviewer');
+            route.reason='No single failing assertion for automatic acceptance';
+            delete route.proof;
+            delete route.task.paths;
+          }
+        }
+        route.noCommit=/\b(?:no commits?|without commit(?:ting)?|do not commit|don't commit|never commit)\b|без коммит|не коммит/i.test([state.goal.title,...state.goal.acceptance,catalog.rules].join('\n'));
+        state.execution=route;
+        if (route.task) state.tasks=[route.task];
+      }
+      const execution=state.execution;
+      if (execution.mode==='Direct') state.context=await getContext(project.root,state.config.contextFiles,{compact:true});
+      selectedSkills=await skillContext(project.root,state.config.skills,'developer',{goal:state.goal,task:execution.task},catalog.skillFiles);
+      const first=execution.roles[0];
+      const firstModel=resources ? route(resources,{role:first,task:execution.task,goal:state.goal}).model : modelFor(state.config,first);
+      const choice={mode:execution.mode,reason:execution.reason,roles:execution.roles.join(', '),model:firstModel?safeText(firstModel):'provider default',
+        skills:selectedSkills.skills.map(s=>s.id).join(', ') || 'none',policy:policy.policy,profile:verificationDecision([],execution.task?.domains||[]).selectedProfile};
+      execution.selectedSkills=selectedSkills.skills.map(s=>s.id);
+      if (onEvent) emit('execution.selected',choice);
+      else console.log('Agent Orchestrator · '+Object.values(choice).join(' · '));
+      await save();
       await baseline();
       await discover();
       if (!state.tasks.length) {
@@ -645,6 +717,7 @@ function session(project, state, onEvent) {
         if (await checkpoint()) continue;
         const failure = await finalGate();
         if (!failure) break;
+        assert(state.execution.mode!=='Direct',failure);
         assert(state.tasks.length < state.config.limits.maxTasks, failure + '\nTask budget exhausted.');
         state.tasks.push({ title: 'Repair final acceptance failure ' + (state.tasks.length + 1), description: failure, kind: 'fix', domains: classify(state.tasks.flatMap(t => t.domains)), goalCriteria:[], acceptance: [{description:'Resolve the reported failure without weakening checks or changing unrelated behavior.',scope:'inspection'}] });
         state.feedback = failure;
@@ -726,7 +799,7 @@ export async function resumeRun(project, id, answer, {onEvent} = {}) {
         const receipt = await readJson(join(log,'events.json'));
         const invocation = await readJson(join(log,'invocation.json'));
         const plannerCall = state.agentUsage.findLast(c=>c.role==='planner' || c.role==='parallelPlanner');
-        const plan = role === 'planner' ? null : await readJson(join(directory,'logs',String(plannerCall.n).padStart(3,'0')+'-'+plannerCall.role,'response.json'));
+        const plan = role === 'planner' ? null : !plannerCall && state.execution?.task ? {status:'ready',tasks:[state.execution.task]} : await readJson(join(directory,'logs',String(plannerCall.n).padStart(3,'0')+'-'+plannerCall.role,'response.json'));
         denial = recoverableProviderPause(state,receipt,plan,invocation);
         pausedAt = (await stat(join(log,'events.json'))).mtimeMs;
       } catch { /* Missing evidence does not authorize a retry. */ }

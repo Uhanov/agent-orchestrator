@@ -40,3 +40,14 @@ test('cycle detection catches A-B-A only within same task; compact evidence reta
   assert.equal(checks[1].output.length,config.outputChars);
   assert.match(resourcePrompt(config),/Never claim a numeric score/);
 });
+
+test('owner review and architectural risks override short task wording',async()=>{
+  const {executionRoute}=await import('../src/resources.mjs');
+  const select=(title,rules='')=>executionRoute({tasks:[],config:{},goal:{title,acceptance:[]}},
+    {files:['cart.css','auth.css','README.md'],tests:[],rules}).mode;
+  assert.equal(select('Change padding to 8px in cart.css'),'Direct');
+  assert.equal(select('Replace "Tiny" with "Small" in README.md'),'Direct');
+  assert.equal(select('Change padding to 8px in cart.css','Independent review required.'),'Standard');
+  assert.equal(select('Change padding to 8px in auth.css'),'Full');
+  assert.equal(select('Change padding to 8px in cart.css with architecture refactor'),'Full');
+});

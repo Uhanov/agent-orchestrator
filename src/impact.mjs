@@ -70,11 +70,14 @@ function dependencies(file, text, known) {
   return links;
 }
 
-export async function discoverImpact(cwd, base, config) {
+export async function discoverImpact(cwd, base, config, rulesRoot=cwd) {
   const entries = (await git(cwd,'ls-tree','-r','-z',base)).split('\0');
   const files = entries.filter(row=>row.startsWith('100')).map(row=>row.slice(row.indexOf('\t')+1));
   const readBase = path => files.includes(path) ? git(cwd,'show',base+':'+path) : '';
-  const rules = (await Promise.all(['AGENTS.md','.autodev/rules.md'].map(readBase))).join('\n');
+  // Project instructions can be locally ignored by Git yet present in agent context.
+  const ownerRoot=await realpath(rulesRoot);
+  const rules = (await Promise.all(['AGENTS.md','.autodev/rules.md'].map(async path=>
+    files.includes(path) ? readBase(path) : source(ownerRoot,path)))).join('\n');
   const docs = (await Promise.all(['README.md','CONTRIBUTING.md','docs/testing.md','TESTING.md'].map(readBase))).join('\n');
   const manifest = await readBase('package.json');
   const scripts = manifest ? JSON.parse(manifest).scripts || {} : {};
@@ -85,7 +88,9 @@ export async function discoverImpact(cwd, base, config) {
   const tests = files.filter(path=>literal(path) && testFile.test(path) && !expensive.test(path));
   const tools = files.filter(path=>/(?:^|\/)(?:package\.json|pyproject\.toml|go\.mod|Cargo\.toml|pytest\.ini|(?:vitest|jest|playwright|vite)\.config\.\w+)$/.test(path));
   const hints = [...new Set((rules+'\n'+docs).match(/\b(?:vitest|pytest|jest|playwright|go test|cargo test|node --test)\b/gi) || [])];
-  return { rules, scripts, approved, tests, tools, hints, files, base };
+  const skillFiles=files.filter(path=>path.startsWith('.agents/skills/')||path.startsWith('tools/agent-skills/'));
+  if (entries.some(row=>row.startsWith('160000 ') && row.endsWith('\ttools/agent-skills'))) skillFiles.push('tools/agent-skills');
+  return { rules, scripts, approved, tests, tools, hints, files, base, skillFiles };
 }
 
 async function source(cwd, file) {

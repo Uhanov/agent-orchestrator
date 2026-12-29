@@ -32,10 +32,11 @@ At the start of stabilization the engine combined admission, role dispatch, veri
 - Reuse focused results on the identical tree within one execution. Retry only the temporary failure within budget. Local fixtures include the Goal Breaker pnpm/Vitest shape and a fake-agent run with an unrelated failing test.
 - Cross-configuration reuse remains deferred to recovery work. Real-provider comparisons and full stabilization regression remain pending.
 
-### 4. Adaptive execution and context
+### 4. Adaptive Execution & Skills — implemented locally, field validation pending
 
-- Select the cheapest sufficient route deterministically, recording reasons. Direct uses one developer for bounded local work with complete machine-verifiable acceptance. Standard adds independent review. Full adds planning for broad or risky changes. Admit discovery, supervision and parallelism only with a recorded need. Retain all mandatory reviewers and gates, escalating whenever Direct cannot satisfy them.
-- Match optional local skills by task metadata and changed paths. Load selected instructions once within a context cap. Missing skills must be harmless. Measure prompt size and model usage per role.
+- Route from owner goals, risk, project rules, target paths and available evidence without an assessment call. Use Direct for one mechanically verifiable UI or documentation edit, Standard for bounded work requiring review and Full for planning, risk and coordinated work.
+- Reuse model tiers, verification receipts and provider accounting. Report the choice before dispatch and distinguish skill selection, supply and provider-confirmed use.
+- [Cart fixtures](../test/fixtures/reliability/README.md) measure calls, phase starts and prompt bytes. The local comparison does not establish model-token savings or production readiness.
 
 ### 5. Progress and recovery
 
@@ -159,4 +160,4 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 - Validate packaging and end-to-end execution in supported clients before publishing; do not assume marketplace-provided tools replace authenticated coding providers.
 
 ## Optional Agent Skills integration
-Implemented opt-in bounded local entrypoint selection and per-call supplied-skill hashes. No external code execution or model calls for selection. Pending real provider calibration, reference access in isolated worktrees, presentation wiring and pinned revision enforcement.
+Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-skills registry. Keep both projects independent. Provider-specific usage confirmation, real-world relevance and revision pinning remain subject to field validation.

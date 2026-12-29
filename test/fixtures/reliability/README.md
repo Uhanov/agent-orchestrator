@@ -9,3 +9,16 @@ CSS and UI checks here are source and markup smoke checks. For acceptance requir
 Pair the ordinary coding agent and the orchestrator on identical base trees with the same provider, model, sandbox, instructions, checks and time and token ceilings. Use fresh sessions, alternate order and include setup and recovery time. Retain all outcomes, including blocked attempts. Stop on unknown usage or provider denial. Never substitute fixture tokens for real measurements.
 
 Record case, arm, base SHA, provider/model, outcome, independent check receipts, wall time, model calls, reported input/output/cached tokens, owner interventions and reason for each stop. Count each human clarification, configuration repair or manual restart after initial dispatch. Count cached input once within input. Report raw paired differences and totals including failures. Require at least equal independently verified successes, no additional safety violations and a reduction in interventions or total tokens. Report latency and call tradeoffs separately. Six pairs are pilot evidence only.
+
+## Stage 4 local routing comparison
+
+Run `node --test --test-name-pattern="adaptive cart" test/orchestrator.test.mjs`. The fake coding provider edits isolated cart copies. The control forces the previous role sequence through a Mandatory Planner rule. This is a within-version comparison, with the extra rule in the control prompt. The CSS case deliberately asks for a source edit (“Change padding to 16px in cart.css”) and uses Smart Setup checks with only the provider replaced. UI, logic and modules use the corresponding task texts. UI checks markup only. These are routing fixtures, separate from the paid browser acceptance protocol above.
+
+| Case | Route | Calls, control → routed | UTF-8 prompt bytes, control → routed | Phase starts, control → routed |
+| --- | --- | --- | --- | --- |
+| CSS with registry guidance | Direct | 4 → 1 | 23621 → 4673 | 4 → 3 |
+| Checkout UI | Direct | 4 → 1 | 24172 → 4530 | 4 → 3 |
+| Subtotal | Standard | 4 → 2 | 24046 → 11435 | 4 → 3 |
+| Shipping and receipt | Full | 4 | 24821 | 4 |
+
+Prompt bytes sum the orchestrator-generated prompt passed to each adapter before transport framing. They exclude provider internals, subsequent file reads, model output and tool traffic. Phase starts count setup, planning when needed, task and final. The multi-module case keeps Full and has no separate control. Counts are local observations, with no inference about paid tokens, model quality or latency.

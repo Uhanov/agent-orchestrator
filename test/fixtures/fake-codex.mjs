@@ -35,6 +35,23 @@ if (props.findings && !props.verdict) {
 } else if (props.tasks?.items?.properties?.dependsOn) {
   const task=(title,file,dependsOn=[])=>({title,description:'Set '+file+' to ok',kind:'fix',domains:[],goalCriteria:[],acceptance:[{description:file+' equals ok',scope:'inspection'}],paths:[file],dependsOn});
   result={status:'ready',question:'',tasks:[task('First','feature.txt'),task('Second',scenario==='parallel-overlap'?'feature.txt':'second.txt',scenario==='parallel-dependent'?[1]:scenario==='parallel-invalid'?[2]:[])]};
+} else if (scenario.startsWith('route-') && props.tasks) {
+  const title=JSON.parse(prompt.split('Goal: ')[1].split('\nProject context:')[0]).title;
+  result={status:'ready',question:'',tasks:[{title,description:'Implement cart change',kind:'fix',domains:[],goalCriteria:[],
+    acceptance:[{description:title,scope:scenario==='route-css'?'inspection':'unit'}]}]};
+} else if (scenario.startsWith('route-') && props.summary) {
+  const edit=async(file,from,to)=>writeFile(file,(await readFile(file,'utf8')).replace(from,to));
+  if (scenario==='route-css') await edit('cart.css','padding: 12px','padding: 16px');
+  if (scenario==='route-ui') await edit('cart.mjs','<button>','<button${items.length ? "" : " disabled"}>');
+  if (scenario==='route-logic') await edit('prices.mjs','sum + item.cents','sum + item.cents * (item.quantity ?? 1)');
+  if (scenario==='route-modules') {
+    await edit('prices.mjs','export function subtotal','export const totalWithShipping=(items,shippingCents=0)=>subtotal(items)+shippingCents;\nexport function subtotal');
+    await edit('receipt.mjs','{ subtotal }','{ subtotal, totalWithShipping }');
+    await edit('receipt.mjs','receipt(items)','receipt(items,shippingCents)');
+    await edit('receipt.mjs','subtotal: subtotal(items)','subtotal: subtotal(items), total:totalWithShipping(items,shippingCents)');
+  }
+  if (prompt.includes('fixture layout advice')) console.log(JSON.stringify({type:'skill.used',id:'frontend-design'}));
+  result={status:'implemented',summary:'Cart edit',question:''};
 } else if (scenario === 'cart-recovery' && props.tasks) {
   result = {status:'ready',question:'',tasks:[{
     title:'Clamp discounts', description:'Limit discounts to 0–100 percent.',

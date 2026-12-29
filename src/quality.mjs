@@ -119,3 +119,29 @@ export function evidenceError(criteria, review, checks) {
 export function contextFiles(config, domains) {
   return [...new Set(domains.flatMap(d => config.quality?.contextByDomain?.[d] || []))];
 }
+
+// A passing unrelated command is never sufficient for a one-agent run.
+export function directEvidence(proof,criterion,before,after,checks) {
+  if (!before || !after || before===after) return null;
+  let details, checkIds=[];
+  if (proof.gate) {
+    checkIds=checks.filter(c=>c.passed && c.id===proof.gate).map(c=>c.id);
+    if (!checkIds.length) return null;
+    details='Only the target file changed and its focused check passed.';
+  } else {
+    let expected;
+    if (proof.replace) {
+      const [old,value]=proof.replace;
+      if (before.split(old).length!==2) return null;
+      expected=before.replace(old,()=>value);
+    } else {
+      const [key,value]=proof.property;
+      const pattern=new RegExp('([;{]\\s*'+key+'\\s*:\\s*)[^;{}]+(?=;|})','gi');
+      if ([...before.matchAll(pattern)].length!==1) return null;
+      expected=before.replace(pattern,(_,prefix)=>prefix+value);
+    }
+    if (expected!==after) return null;
+    details='The staged file matches the exact requested substitution.';
+  }
+  return {id:criterion.id,scope:criterion.scope,status:'verified',details,checkIds};
+}

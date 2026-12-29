@@ -1,11 +1,11 @@
 # Agent Orchestrator
 
-**Architecture stabilization is in progress.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. The current workflow still plans and reviews tasks. Automatic Direct routing and real-provider comparisons are pending.
+**Architecture stabilization is in progress.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. Routing and optional skill selection run locally before model dispatch. Real-provider comparisons remain pending.
 
 
 **Describe an outcome. Let agents manage the development loop. Retain control of the result.**
 
-Agent Orchestrator is a dependency-free local CLI for bounded, goal-driven software development. Unlike a single coding-agent session, it coordinates planning, implementation, independent review, required checks, automatic repair, and final acceptance across a sequence of tasks.
+Agent Orchestrator is a dependency-free local CLI for bounded, goal-driven software development. It selects roles for the requested work and retains ownership of verification, budgets, candidate commits and acceptance.
 
 The core is language-agnostic and supports Codex CLI and trusted JSON CLI provider adapters. It runs locally without a hosted orchestration service. Any coding provider usage costs follow the selected provider’s pricing.
 
@@ -224,7 +224,21 @@ The wrapper gets `--request /private/path/request.json` (version, role, model, s
 
 The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. Role-specific models are configured through `codex.models`, including for JSON CLI wrappers. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. Other coding executors can integrate through this contract using a compatible trusted wrapper.
 
-## How it works
+## Adaptive execution
+
+Use ordinary goal text with the existing run command. For example, `autodev run --format chat --goal "Change padding to 16px in cart.css"`. No routing config, backlog or separate planning request is needed. The usual provider and approved project checks still apply. Smart Setup can detect them from a supported project.
+
+| Execution | Initial roles | Evidence |
+| --- | --- | --- |
+| Direct | Developer | One tracked UI or documentation target. The engine compares an exact literal or CSS declaration change, or requires a focused failing assertion to pass after editing. |
+| Standard | Developer, Reviewer | Bounded change such as a calculation. Task review carries to final acceptance on the same tree with unchanged receipts. New final checks can require a second review. |
+| Full | Planner, Developer, Reviewer | Structured, unclear, risky or cross-module work follows the existing plan and independent final review. Supervision and parallel planning still require owner configuration or invocation. |
+
+The initial summary shows the route, reason, roles, first requested model, selected Skills and verification policy. Execution mode and verification level are independent. Full execution never grants regression permission. Direct still runs applicable gates and checks scope, file mode, tree identity, budgets and commit parent. Missing proof blocks acceptance. An explicit no-commit instruction leaves the candidate staged and blocked before commit. Put mandatory review requirements in project rules, for example “Independent review required” or “Mandatory Planner”. Text matching is conservative and cannot interpret every instruction.
+
+The existing resource tiers select models within owner configuration. Without tiers the role override or provider default applies. There is no model enumeration, price lookup or new model ID. See [optional local Skills](docs/AGENT_SKILLS.md) and [fixture measurements](test/fixtures/reliability/README.md).
+
+### Full execution flow
 
 ```mermaid
 flowchart TD
@@ -237,7 +251,7 @@ flowchart TD
   F --> C
   E -->|Pass| G[Commit accepted task]
   G -->|More tasks| C
-  G -->|All tasks| H[Full checks and goal-level review]
+  G -->|All tasks| H[Authorized checks and goal-level review]
   H -->|Fail, budget available| F
   H -->|Pass| I[Local candidate ready]
   B -->|Decision required| J[Ask owner]
@@ -245,7 +259,7 @@ flowchart TD
   E -->|Decision required| J
 ```
 
-The orchestrator owns the state machine, commands, budgets and commit operations. A model's assertion that tests passed is not enough. Required checks must pass and the independent reviewer must supply acceptance evidence. The checked snapshot cannot change during validation. An independent review is a separate agent invocation; it is not proof of correctness.
+The orchestrator owns the state machine, commands, budgets and commit operations. A model's assertion that tests passed is not enough. Required checks must pass. In Full and Standard the independent reviewer supplies acceptance evidence. The checked snapshot cannot change during validation. An independent review is a separate agent invocation; it is not proof of correctness.
 
 ### Baseline quality rules
 
@@ -255,7 +269,7 @@ Extend the baseline in `.autodev/rules.md` and existing `AGENTS.md`. Quality enf
 
 ## Adaptive quality and regression prevention
 
-The planner links owner acceptance criteria to tasks and declares the required verification scope for each criterion. A separate reviewer must provide one evidence record per criterion. The engine rejects missing, duplicate, failed or mismatched evidence and verifies references to successful orchestrator-owned gate receipts. Inspection is source review, not runtime verification. An actual successful command is necessary but does not prove that its assertions cover a requirement.
+In Full execution the planner links owner acceptance criteria to tasks and declares the required verification scope for each criterion. A separate reviewer must provide one evidence record per criterion. The engine rejects missing, duplicate, failed or mismatched evidence and verifies references to successful orchestrator-owned gate receipts. Inspection is source review, not runtime verification. An actual successful command is necessary but does not prove that its assertions cover a requirement.
 
 Optional `quality` configuration adds targeted gates and domain context without replacing existing `checks.task` or `checks.final`. Selected commands retain their configured order. For example (adapt commands to scripts that actually exist in your project):
 

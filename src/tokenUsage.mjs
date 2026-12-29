@@ -25,11 +25,13 @@ export function budgetTokens(usage, details, policy) {
 export function codexUsage(stdout) {
   const terminal = new Map();
   const tools = new Set();
+  const skillsUsed = new Set();
   const legacyTools = new Set();
   let anonymous = 0;
   for (const line of stdout.split('\n')) {
     let event;
     try { event = JSON.parse(line); } catch { continue; }
+    if (event.type==='skill.used' && typeof event.id==='string') skillsUsed.add(event.id);
     if (event.type === 'item.started' && event.item?.type === 'tool_call') tools.add(event.item.id ?? `anonymous-${tools.size}`);
     if (event.type === 'item.started' && ['command_execution','file_change','mcp_tool_call','web_search'].includes(event.item?.type)) legacyTools.add(event.item.id ?? `anonymous-${legacyTools.size}`);
     if (event.type !== 'turn.completed') continue;
@@ -45,5 +47,5 @@ export function codexUsage(stdout) {
   const details = known ? { inputTokens: u.input_tokens, outputTokens: u.output_tokens } : {};
   if (known && u.cached_input_tokens !== undefined) details.cachedInputTokens = u.cached_input_tokens;
   if (known && u.reasoning_output_tokens !== undefined) details.reasoningOutputTokens = u.reasoning_output_tokens;
-  return { usage: { tokens: known ? u.input_tokens + u.output_tokens : 0, known }, details, toolCalls: tools.size || legacyTools.size };
+  return { ...(skillsUsed.size?{skillsUsed:[...skillsUsed]}:{}), usage: { tokens: known ? u.input_tokens + u.output_tokens : 0, known }, details, toolCalls: tools.size || legacyTools.size };
 }

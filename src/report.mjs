@@ -2,9 +2,11 @@ export function renderReport(s) {
   const oneLine = value => String(value ?? '').replace(/[\r\n]+/g,' ').slice(0,2000);
   const evidenceLine = e => typeof e === 'string' ? oneLine(e) : oneLine(e.id+' ['+e.scope+'/'+e.status+'] '+e.details+' (gates: '+e.checkIds.join(', ')+')');
   const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, ''];
+  if (s.execution) lines.push('- Execution: '+oneLine(s.execution.mode)+' — '+oneLine(s.execution.reason),
+    '- Skills selected: '+s.execution.selectedSkills.join(', '));
   if (s.agentUsage?.length) {
     lines.push('- Budget consumed: '+s.budgetTokens+'/'+s.config.limits.maxReportedTokens, '', '## Agent usage');
-    for (const c of s.agentUsage) lines.push(`- Call ${c.n} ${c.role}: input ${c.inputTokens ?? 'unknown'}, cached input ${c.cachedInputTokens ?? 'unknown'}, output ${c.outputTokens ?? 'unknown'}, reasoning ${c.reasoningOutputTokens ?? 'unknown'}, budget ${c.budgetTokens}, tools ${c.toolCalls ?? 'unknown'}, duration ${c.elapsedMs} ms`);
+    for (const c of s.agentUsage) lines.push(`- Call ${c.n} ${c.role}: input ${c.inputTokens ?? 'unknown'}, cached input ${c.cachedInputTokens ?? 'unknown'}, output ${c.outputTokens ?? 'unknown'}, reasoning ${c.reasoningOutputTokens ?? 'unknown'}, budget ${c.budgetTokens}, tools ${c.toolCalls ?? 'unknown'}, duration ${c.elapsedMs} ms, prompt bytes ${c.promptBytes ?? "unknown"}, supplied skills ${c.skillsSupplied?.map(x=>x.id).join(", ") || "none"}, provider-confirmed use ${c.skillsUsed?.join(", ") || "unconfirmed"}`);
   }
   lines.push('', '## Accepted tasks');
   for (const task of s.completed) {

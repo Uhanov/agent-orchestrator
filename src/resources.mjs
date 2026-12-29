@@ -101,3 +101,60 @@ export function compactReceipts(receipts,c) {
 export function resourcePrompt(c) {
   return '\nResource policy: use the smallest sufficient solution; stop once all mandatory acceptance, engineering, regression and safety requirements are verified. No speculative refactoring or repeated cosmetic polishing. For UI, use '+c.visualTarget+'% approximate visual similarity as the default non-pixel-perfect target ONLY when the owner has not required stricter fidelity. Never claim a numeric score without an actual configured measurement; use qualitative evidence otherwise. Accessibility, behavior, security and mandatory gates remain non-negotiable. Optional improvements are advisory backlog candidates, not grounds for repair or new tasks. Mechanical checks should use deterministic tools, not extra model calls.';
 }
+
+// Route only from owner input and committed project metadata. Unknown scope
+// retains planning. A Direct candidate still needs proof on the staged tree.
+export function executionRoute(state, catalog) {
+  const {goal,config} = state;
+  const text = goal.title;
+  const rules = catalog.rules;
+  const full = reason=>({mode:'Full',reason,roles:[
+    ...(state.supervision?['discovery']:[]),state.parallel?'parallelPlanner':'planner','developer','reviewer',
+    ...(state.supervision?['supervisor']:[])
+  ]});
+  if (state.parallel || state.supervision || goal.id || goal.acceptance.length || state.tasks.length)
+    return full('Structured scope, dependencies or existing plan');
+  if (/\b(planner|plan first|full orchestration|final review|browser|responsive|viewport|architecture|architectural|refactor|migration|multiple modules|cross.module|dependency|dependencies|monorepo|api|database|infrastructure)\b|архитектур|планировщик|рефактор|миграци|безопасност|авторизаци|несколько модул|зависимост/i.test(text) ||
+      /(?:require[ds]?|mandatory|always use|обязател).{0,32}(?:planner|планировщик)/i.test(rules) ||
+      text.length>350 || text.includes('\n')) return full('Planning or coordination required');
+  const files = catalog.files.filter(f=>!f.startsWith('.') && !f.startsWith('tools/') && !catalog.tests.includes(f));
+  const names = new Set(text.match(/[\w-]+(?:\/[\w.-]+)*\.(?:css|scss|less|tsx?|jsx?|mjs|vue|svelte|html|py|go|rs|md|txt)\b/gi) || []);
+  const paths = files.filter(f=>names.has(f)||names.has(f.split('/').at(-1)));
+  if (names.size>1 || paths.length>1 || (text.match(/\b\w+\([^)]*\)/g)||[]).length>1) return full('Multiple or ambiguous targets');
+  const css = /\b(?:css|scss|padding|margin|stylesheet)\b|отступ|стил[ья]/i.test(text);
+  const ui = css || paths.some(p=>/\.(?:jsx|tsx|vue|svelte|html)$/.test(p)) || /\b(?:ui|button|component|label|modal|tooltip|jsx|tsx|vue|svelte)\b|компонент|кнопк|надпис/i.test(text);
+  if (!paths.length && ui && !names.size) {
+    const candidates = files.filter(f=>css ? /\.(?:css|scss|less)$/.test(f) :
+      /\.(?:[cm]?[jt]sx?|vue|svelte|html)$/.test(f) &&
+      text.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(f.split('/').at(-1).split('.')[0].toLowerCase()));
+    if (candidates.length===1) paths.push(candidates[0]);
+  }
+  const domains = classify(ui?['ui']:[],paths);
+  const document = /\.(?:md|txt)$/i.test(paths[0]);
+  const task = {title:text,description:'Implement the owner goal within its stated scope.',kind:document?'docs':'fix',domains,goalCriteria:[],
+    acceptance:[{description:text,scope:'inspection'}]};
+  if (['high','critical'].includes(taskLevel(task,domains,paths)) || /\b(?:storage|schema|infra|auth|security|payments?)\b/i.test(text))
+    return full('Elevated project or task risk');
+  const review = /\b(?:reviewer|independent review|code review|peer review|review required|mandatory review|require(?:d|s)? (?:a )?review|review all changes)\b|ревью|независимая проверка/i.test(text+'\n'+rules);
+  const path = paths[0];
+  const literal = text.match(/(?:replace|change|замени(?:ть)?)\s+["“]([^"”\n]+)["”]\s+(?:with|to|на)\s+["“]([^"”\n]+)["”]/i);
+  const property = css && text.match(/\b(padding|margin|width|height|gap|font-size|color|border-radius)\s*(?:to|на|до|:|=)?\s*(\d+(?:\.\d+)?(?:px|rem|em|%)|#[a-f0-9]{3,8})\b/i);
+  const localGate = config.quality?.gates?.find(g=>g.stage!=='final' && g.paths?.includes(path) && !g.runtime &&
+    g.scope===(css?'command':'unit'));
+  const compound = /\b(?:and|also|then)\b| и |[;\n]/i.test(text);
+  let proof;
+  if (!compound && literal && (ui || document)) proof={replace:literal.slice(1)};
+  else if (!compound && property && /\.(?:css|less|scss)$/.test(path)) proof={property:property.slice(1)};
+  else if (localGate) proof={gate:localGate.id};
+  else if (!css && catalog.tests.length && catalog.approved.size) proof={focused:true};
+  if (path && (ui || (document && proof?.replace)) && proof && !review && !/browser|responsive|viewport|адаптив|браузер/i.test(text)) {
+    task.paths=[path];
+    if (proof.focused) task.acceptance[0].scope='unit';
+    if (proof.gate) task.acceptance[0].scope=localGate.scope;
+    return {mode:'Direct',reason:'Single target with machine-checkable evidence',roles:['developer'],task,proof};
+  }
+  if (!ui && !path && !review && !/\b(?:logic|calculation|subtotal|formatting|rounding|validation|function|algorithm)\b|логик|вычислен|округлен|функци/i.test(text))
+    return full('Scope needs clarification through planning');
+  if (!css && !document && !literal && !(review && !ui && !path)) task.acceptance[0].scope='unit';
+  return {mode:'Standard',reason:review?'Independent review required':'Bounded work needs independent evidence review',roles:['developer','reviewer'],task};
+}

@@ -42,6 +42,10 @@ export function snapshot(project, s, at = new Date().toISOString()) {
   const end = s.status === 'ready' ? s.completedAt : s.status === 'blocked' ? s.blockedAt : at;
   const elapsedMs = end && s.createdAt ? Date.parse(end)-Date.parse(s.createdAt) : null;
   return {runId:s.id,project:safeText(basename(project.root)), goal:safeText(s.goal.title), status:status(s.status), phase:phase(s.phase),
+    ...(s.execution?{execution:{mode:safeText(s.execution.mode),
+      selected:[...new Set([...(s.execution.selectedSkills||[]),...usage.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[])])].map(safeText),
+      supplied:[...new Set(usage.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[]))].map(safeText),
+      used:[...new Set(usage.flatMap(c=>c.skillsUsed||[]))].map(safeText)}}:{}),
     progress:{completed:s.completed.length,total:s.tasks.length || null}, profile:s.verification?.decisions?.at(-1)?.selectedProfile ?? null,
     tasks:s.tasks.map((t,i)=>({title:safeText(t.title),status:i<s.completed.length?'Completed':i===s.taskIndex&&s.phase==='task:'+t.title?status(s.status):'Pending'})),
     elapsedMs:Number.isFinite(elapsedMs) ? elapsedMs : null, agentCalls:s.agentCalls, agents:calls,
@@ -64,6 +68,11 @@ export function renderSummary(s, markdown = true) {
   const text = markdown ? md : safeText;
   const lines = [markdown?'## Agent Orchestrator':'Agent Orchestrator', `${s.status} · ${text(s.project)} · ${text(s.goal)}`, `Phase: ${s.phase} | Tasks: ${s.progress.completed}/${s.progress.total ?? '?'} | Profile: ${s.profile ?? 'pending'}`,
     `Calls: ${s.agentCalls} | Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls}) | Budget charged: ${s.budgetTokens}/${s.tokenLimit} | Remaining: ${s.remainingBudget ?? 'unknown'} | Retries: ${s.retries ?? 'unknown'}`];
+  if(s.execution) {
+    lines.push('Mode: '+text(s.execution.mode));
+    if(s.execution.selected.length) lines.push('Skills selected: '+s.execution.selected.map(text).join(', ')+
+      ' | Supplied: '+(s.execution.supplied.map(text).join(', ')||'none')+' | Provider-confirmed use: '+(s.execution.used.map(text).join(', ')||'unconfirmed'));
+  }
   if(s.elapsedMs!==null) lines.push(`Elapsed: ${(s.elapsedMs/1000).toFixed(1)} s`);
   for(const t of s.tasks) lines.push(`- ${t.status} · ${text(t.title)}`);
   for(const a of s.agents) lines.push(`- #${a.call} ${a.role} · ${a.status} · ${a.model?'requested model '+text(a.model):'model unknown'} · ${a.tokens ?? 'unknown'} tokens${a.verdict?' · review '+text(a.verdict):''}`);
@@ -94,6 +103,11 @@ export function presenter(format, write = console.log, {tty = false} = {}) {
     }
     if(format==='quiet' && !['run.started','approval.required','retry.scheduled'].includes(e.type)) return;
     if(e.type==='run.started') { write(`${format==='chat'?'## ':''}Agent Orchestrator\n${safeText(e.state.project)} · ${format==='chat'?md(e.state.goal):safeText(e.state.goal)} · Running`); return; }
+    if(e.type==='execution.selected') {
+      const d=e.data;
+      write([d.mode,d.reason,d.roles,'First model: '+d.model,'Skills selected: '+d.skills,d.policy+' / '+d.profile].map(format==='chat'?md:safeText).join(' · '));
+      return;
+    }
     if(e.type==='verification.completed' && e.data.checks?.length) {
       write('Verification · '+safeText(e.data.stage)+' · '+e.data.checks.map(c=>safeText(c.id)+' '+c.status).join(', '));
       return;

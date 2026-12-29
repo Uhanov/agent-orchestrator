@@ -17,13 +17,15 @@ const fixture = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.u
 const root = await mkdtemp(join(tmpdir(), 'autodev-test-'));
 process.env.AUTODEV_WORKTREE_ROOT = join(root, 'worktrees');
 const check = [process.execPath, '-e', "if(require('fs').readFileSync('feature.txt','utf8')!=='ok')process.exit(1)"];
-async function setup(scenario, mutate = c => c) {
+async function setup(scenario, mutate = c => c, prepare) {
   const p = await mkdtemp(join(root, 'repo-'));
   await git(p, 'init', '-b', 'main');
   await git(p,'config','user.email','test@example.invalid');
   await git(p,'config','user.name','Test');
+  if (prepare) await prepare(p);
   await initProject(p);
-  const c = mutate({ ...DEFAULT_CONFIG, codex: { command:[process.execPath,fixture], models:{} }, checks:{ task:[check], final:[check] }, limits:{ ...DEFAULT_CONFIG.limits, maxMinutes:2, commandTimeoutSeconds:15 } });
+  const detected=await readJson(join(p,'.autodev/config.json'));
+  const c = mutate({ ...DEFAULT_CONFIG, codex: { command:[process.execPath,fixture], models:{} }, checks:{ task:[check], final:[check] }, limits:{ ...DEFAULT_CONFIG.limits, maxMinutes:2, commandTimeoutSeconds:15 } },detected);
   await writeFile(join(p, '.autodev/config.json'), JSON.stringify(c));
   await writeFile(join(p, 'feature.txt'), 'old');
   if(scenario.startsWith('parallel-')) await writeFile(join(p,'second.txt'),'old');
@@ -553,6 +555,7 @@ test('cart recovery preserves the normalized plan after a metered developer fail
     quality:{gates:[{id:'unit-feature',stage:'both',scope:'unit',argv}]}
   }));
   await cp(join(reliability,'cart'),project.root,{recursive:true});
+  await writeFile(join(project.root,'.autodev/rules.md'),'Mandatory Planner.');
   await git(project.root,'add','-A');
   await git(project.root,'commit','-m','cart fixture');
   const failed = await startRun(project,recovery);
@@ -599,4 +602,92 @@ test('targeted-only implementation without a matching unit test stops at mandato
   assert.equal(await readFile(join(state.worktree,'feature.txt'),'utf8'),'ok');
   assert.equal(state.commandCount,0);
   assert.match(renderReport(state),/No focused unit test selected/);
+});
+
+async function cartRun(id, {full=false,skills=false,goal,rule='',models,alreadyGreen=false}={}) {
+  const cases=await readJson(join(reliability,'tasks.json'));
+  const p=await setup('route-'+id,(c,detected)=>({
+    ...(id==='css'?{...detected,codex:c.codex}:{...c,verification:{mode:'adaptive'},checks:{task:[],final:[['node','--test']]}}),
+    ...(models?{resources:{models}}:{})}),async root=>{
+      if(id==='css') await writeFile(join(root,'package.json'),JSON.stringify({scripts:{test:'node --test'}}));
+    });
+  await cp(join(reliability,'cart'),p.root,{recursive:true});
+  await writeFile(join(p.root,'AGENTS.md'),full?'Mandatory Planner.':rule);
+  if (skills) {
+    const dir=join(p.root,'tools/agent-skills');
+    await mkdir(join(dir,'registry'),{recursive:true});
+    await mkdir(join(dir,'skills/frontend-design'),{recursive:true});
+    await writeFile(join(dir,'registry/skills.json'),JSON.stringify({version:1,skills:[{id:'frontend-design',keywords:['css'],path:'skills/frontend-design/SKILL.md'}]}));
+    await writeFile(join(dir,'skills/frontend-design/SKILL.md'),'fixture layout advice');
+  }
+  if (id!=='css') {
+    const target={ui:'cart',logic:'prices',modules:'receipt'}[id];
+    const testCode={
+      ui:"import {renderCart} from './cart.mjs'; assert.match(renderCart([]),/<button disabled>/); assert.match(renderCart([{cents:100}]),/<button>/);",
+      logic:"import {subtotal} from './prices.mjs'; assert.equal(subtotal([{cents:10,quantity:3},{cents:5},{cents:10,quantity:0}]),35);",
+      modules:"import {receipt} from './receipt.mjs'; assert.deepEqual(receipt([{cents:5}],2),{subtotal:5,total:7});"
+    }[id];
+    await writeFile(join(p.root,target+'.test.mjs'),"import assert from 'node:assert/strict'; "+(alreadyGreen?"assert.ok(true);":testCode));
+  }
+  await git(p.root,'add','-A');
+  await git(p.root,'commit','-m','cart');
+  const events=[];
+  const state=await startRun(await openProject(p.root),goal || (id==='css'?'Change padding to 16px in cart.css':cases[id]),{},{onEvent:e=>events.push(e)});
+  const stats={calls:state.agentCalls,bytes:state.agentUsage?.reduce((n,c)=>n+c.promptBytes,0),phases:events.filter(e=>e.type==='phase.started').length};
+  console.log(id,state.execution?.mode,stats);
+  return {state,events,stats};
+}
+
+for (const [id,mode,calls] of [['css','Direct',1],['ui','Direct',1],['logic','Standard',2],['modules','Full',4]]) {
+  test('adaptive cart '+id+' verifies evidence and measures prompt volume',async()=>{
+    const {state,events,stats}=await cartRun(id,{skills:id==='css'});
+    assert.equal(state.status,'ready',state.question);
+    assert.equal(state.execution.mode,mode);
+    if (id==='ui') {
+      const [baseline,task]=state.gateHistory;
+      assert.equal(baseline.stage,'baseline');
+      assert.match(baseline.checks[0].output,/ERR_ASSERTION/);
+      assert.equal(baseline.checks[0].passed,false);
+      assert.match(task.checks[0].output,/# pass 1/);
+    }
+    assert.equal(stats.calls,calls);
+    assert.ok(events.findIndex(e=>e.type==='execution.selected')>=0);
+    assert.ok(events.findIndex(e=>e.type==='execution.selected')<events.findIndex(e=>e.type==='agent.started'));
+    assert.equal(state.completed.length,1);
+    assert.notEqual(state.expectedHead,state.base);
+    if (id==='css') {
+      assert.deepEqual(events.at(-1).state.execution.used,['frontend-design']);
+      assert.match(await readFile(join(state.worktree,'cart.css'),'utf8'),/padding: 16px/);
+    } else {
+      assert.equal(state.gateHistory.at(-1).checks[0].reused,true);
+      assert.ok(passed(await execute([process.execPath,join(reliability,'check.mjs'),id],{cwd:state.worktree})));
+    }
+    if (mode!=='Full') {
+      const previous=await cartRun(id,{full:true,skills:id==='css'});
+      assert.equal(previous.state.status,'ready',previous.state.question);
+      assert.equal(previous.stats.calls,4);
+      assert.ok(previous.stats.bytes>stats.bytes);
+      assert.ok(previous.stats.phases>stats.phases);
+    }
+  });
+}
+
+test('adaptive cart preserves owner restrictions, explicit models and exact edit proof',async()=>{
+  const models={economy:'small',standard:'mid',advanced:'large',premium:'best'};
+  const {state}=await cartRun('css',{goal:'Change padding to 20px in cart.css',models});
+  assert.equal(state.status,'blocked');
+  assert.match(state.question,/Direct could not verify/);
+  assert.equal(state.agentUsage[0].model,'small');
+  assert.equal(state.expectedHead,state.base);
+  const denied=await cartRun('css',{rule:'No commits.'});
+  assert.equal(denied.state.status,'blocked');
+  assert.equal(denied.state.expectedHead,denied.state.base);
+});
+
+
+test('adaptive cart never treats a pre-existing green test as proof of the requested UI change',async()=>{
+  const {state}=await cartRun('ui',{alreadyGreen:true});
+  assert.equal(state.execution.mode,'Standard');
+  assert.equal(state.gateHistory[0].checks[0].passed,true);
+  assert.deepEqual(state.agentUsage.map(c=>c.role),['developer','reviewer']);
 });
