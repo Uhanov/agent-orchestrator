@@ -153,3 +153,6 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 - Keep the MIT-licensed GitHub core free, independent and usable without marketplace accounts; distribute optional integration packages without coupling orchestration to marketplace infrastructure.
 - Evaluate free and paid distribution options with owner approval; require explicit consent for paid external tool calls, data sharing and publication. Preserve existing permission boundaries, quality gates and resource budgets.
 - Validate packaging and end-to-end execution in supported clients before publishing; do not assume marketplace-provided tools replace authenticated coding providers.
+
+## Optional Agent Skills integration
+Implemented opt-in bounded local entrypoint selection and per-call supplied-skill hashes. No external code execution or model calls for selection. Pending real provider calibration, reference access in isolated worktrees, presentation wiring and pinned revision enforcement.

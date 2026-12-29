@@ -13,6 +13,8 @@ import { resourceConfig } from './resources.mjs';
 import { detectProject } from './detect.mjs';
 import { verificationConfig } from './verification.mjs';
 
+import { skillsConfig } from './skills.mjs';
+
 export const STANDARD_CONTEXT_FILES = ['AGENTS.md', '.autodev/product.md', '.autodev/rules.md', '.autodev/architecture.md', '.autodev/decisions.md', '.autodev/roadmap.md', '.autodev/regressions.md', '.autodev/lessons.md'];
 export const DEFAULT_CONFIG = {
   version: 1,
@@ -53,6 +55,7 @@ export function validateConfig(c) {
   validateProvider(c.provider,argv);
   resourceConfig(c.resources);
   tokenBudgetConfig(c.tokenBudget);
+  skillsConfig(c.skills);
   return c;
 }
 export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }
