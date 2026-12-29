@@ -1,5 +1,5 @@
 import { tokenBudgetConfig } from './tokenUsage.mjs';
-import { mkdir, readFile, writeFile, rename, readdir, open, unlink, chmod, realpath } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, readdir, open, unlink, realpath, lstat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, relative } from 'node:path';
 import { git, execute, passed } from './process.mjs';
@@ -13,6 +13,7 @@ import { resourceConfig } from './resources.mjs';
 import { detectProject } from './detect.mjs';
 import { verificationConfig } from './verification.mjs';
 
+import { WorkspaceError } from './workspace.mjs';
 import { skillsConfig } from './skills.mjs';
 
 export const STANDARD_CONTEXT_FILES = ['AGENTS.md', '.autodev/product.md', '.autodev/rules.md', '.autodev/architecture.md', '.autodev/decisions.md', '.autodev/roadmap.md', '.autodev/regressions.md', '.autodev/lessons.md'];
@@ -58,12 +59,32 @@ export function validateConfig(c) {
   skillsConfig(c.skills);
   return c;
 }
-export async function projectRoot(path) { return realpath(await git(resolve(path), 'rev-parse', '--show-toplevel')); }
+export async function projectRoot(path) {
+  try {
+    return await realpath(await git(resolve(path), 'rev-parse', '--show-toplevel'));
+  } catch (error) {
+    throw new WorkspaceError('Cannot resolve project root', 'Open a readable Git checkout or specify --project DIR.', error);
+  }
+}
+
 export async function openProject(path) {
   const root = await projectRoot(path);
-  const dir = join(await git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'autodev');
-  await mkdir(join(dir, 'runs'), { recursive: true, mode: 0o700 });
-  await chmod(dir, 0o700);
+  const common = await realpath(await git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  const dir = join(common, 'autodev');
+  try {
+    for (const target of [dir,join(dir,'runs')]) {
+      try { await mkdir(target,{mode:0o700}); }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+      const metadata = await lstat(target);
+      if (!metadata.isDirectory()) throw new Error('Redirected run metadata');
+      if (process.platform !== 'win32' && target === dir && (metadata.mode & 0o077)) {
+        throw new WorkspaceError('Run storage is not private', 'Restrict the Git autodev directory to its owner.');
+      }
+    }
+  } catch (error) {
+    if (error instanceof WorkspaceError) throw error;
+    throw new WorkspaceError('Cannot open private run storage', 'Inspect Git metadata access and any symlink at autodev or runs.',error);
+  }
   return { root, dir };
 }
 export async function initProject(path, preset) {
@@ -94,9 +115,18 @@ export async function acquireLock(project) {
   let handle;
   try { handle = await open(file, 'wx', 0o600); }
   catch (e) { if (e.code === 'EEXIST') throw new Error('Another run holds the project lock. If its process is definitely stopped, use unlock.'); throw e; }
-  await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
-  await handle.close();
-  return () => unlink(file);
+  try {
+    const owned = await handle.stat();
+    const contents = JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString(), nonce: randomUUID() });
+    await handle.writeFile(contents);
+    return async () => {
+      const current = await lstat(file);
+      if (current.dev !== owned.dev || current.ino !== owned.ino || await readFile(file,'utf8') !== contents) {
+        throw new WorkspaceError('Run lock replaced', 'Inspect the current lock owner before continuing.');
+      }
+      await unlink(file);
+    };
+  } finally { await handle.close(); }
 }
 export async function unlock(project) {
   const file = join(project.dir, 'run.lock'), lock = await readJson(file);

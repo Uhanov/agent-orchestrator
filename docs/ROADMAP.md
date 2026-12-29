@@ -10,7 +10,7 @@ Feature work is paused through the comparative acceptance review. Distribution, 
 
 The December 27–29 pilot sample contains 14 blocked run snapshots. Eleven stopped during planning and three during implementation. A zero-tool response claiming unavailable access cannot establish a sandbox denial. One free-text plan returned [1, 2, 3] for an empty owner criterion list, then another call produced the same kind of plan with empty references. A developer subsequently treated the orchestrator's commit responsibility as a blocker. Other runs exhausted budgets or lacked required browser evidence. This sample describes failures only and cannot establish a success rate or comparative savings.
 
-The engine currently combines admission, role dispatch, verification, recovery and persistence. Worktree location defaults to a home directory while provider access is scoped separately. Goal text and project-wide duties reach each role together. A rejected plan leaves no admitted tasks. Resume reuses admitted tasks but pins configuration and has strict evidence checks for provider pauses. Gate selection uses configured profiles and path filters. The resource monitor is optional. These boundaries explain why repeated prompting cannot establish execution readiness.
+At the start of stabilization the engine combined admission, role dispatch, verification, recovery and persistence. Worktrees defaulted to a home directory while provider access was scoped separately. Goal text and project-wide duties reach each role together. A rejected plan leaves no admitted tasks. Resume reuses admitted tasks but pins configuration and has strict evidence checks for provider pauses. Gate selection uses configured profiles and path filters. The resource monitor is optional. These boundaries explain why repeated prompting cannot establish execution readiness.
 
 ### 1. Input and role contracts — implemented locally, field validation pending
 
@@ -18,10 +18,12 @@ The engine currently combines admission, role dispatch, verification, recovery a
 - Share sandbox selection between provider requests and recovery. State each role's handoff before project context. Keep response schemas, evidence validation and final acceptance in the core.
 - Distinguish configured prerequisites from unverified execution in doctor. Establish six isolated cart cases and reproduce the metered developer failure with one plan and an explicit resume.
 
-### 2. Execution environment and admission
+### 2. Workspace, Sandbox, Worktree & Doctor — local checks implemented
 
-- Resolve repository, AGENTS.md restrictions, stack, actual writable roots and candidate placement once for doctor and execution. Check existing overrides against permissions. Prove Git and candidate access inside the relevant sandbox, clean up probes and refuse uncertain operations before paid work. Never raise permissions automatically.
-- Report configuration, local access and provider execution separately. Require observed evidence for each capability. Verify nested workspaces and inaccessible home directories.
+- Doctor and run share root, Git, storage, tracked file and placement checks. New worktrees default to a private per-run directory inside the project. Explicit overrides are validated. Preserve existing worktrees and stop on ambiguous operations.
+- Before dispatch, validate the registered checkout, branch, expected commit, executable and local role access. Probe developer writes before planning and validate each worker before reserving calls. Keep the existing provider sandbox modes.
+- Report configuration, local workspace access and execution evidence separately. The latest matching accepted run can provide historical evidence. Provider sandbox access remains unverified until demonstrated under the actual provider. Real-provider calibration is deferred to the approved pilot.
+- Reproduce inaccessible directories, changed checkout identity, interrupted operations and read-only versus writable role requirements in local fixtures. Stack-aware verification and project policy mapping continue in stage 3.
 
 ### 3. Verification policy before routing
 

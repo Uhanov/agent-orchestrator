@@ -65,9 +65,19 @@ autodev release-plan
 
 Use `--project /path/to/target` from anywhere. Without an explicit goal, the highest-priority not-yet-started approved backlog item is chosen. One run handles one goal and a bounded sequence of tasks. It does not merge or push.
 
-Doctor reports `CONFIGURED` when static prerequisites pass. Execution remains `UNVERIFIED` until there is runtime evidence.
+### Workspace preflight
 
-`autodev doctor` is a read-only local preflight from the target Git project. It reports config validation, mandatory final-check presence, selected provider-command availability and statically detected browser tooling. `autodev doctor --goal "..."` also checks whether a browser/runtime gate is configured for a UI/browser goal. Doctor does not run setup, tests, providers, browsers, installers or model requests, and does not claim authorization, model or browser-binary availability. Exit code `0` means the requested preflight requirements are configured; `1` means attention is needed; `2` means the target project or config could not be inspected.
+Run `autodev doctor --goal "…"` from the repository or a subdirectory. Doctor reads local state without launching providers, setup commands, tests or browsers.
+
+| Signal | Evidence |
+| --- | --- |
+| Configuration | Config validation, required final commands, provider executable and browser coverage for the requested goal |
+| Workspace | Git root and HEAD, pending operations, run lock, clean tracked and untracked status, readable regular index files, private run storage and candidate parent access |
+| Execution | Current provider access remains `UNVERIFIED`. A separate previous-run confirmation requires an accepted run with matching checkout, parent, base and configuration, final evidence and a clean registered candidate. |
+
+Exit code 0 means the static checks passed. Code 1 calls for attention and code 2 indicates a project or config inspection error. Before the first model call, the runner checks the actual candidate after setup. It opens the configuration for reading, checks tracked regular files and creates, reads back and removes an exclusive temporary file for Developer. It rechecks declared write scopes and the executable in the candidate before dispatch. Planning, review, discovery and supervision require read access only. Parallel workers pass admission before the batch reserves calls.
+
+The probes run with the local orchestrator's permissions. Codex receives the canonical working directory via cwd and `--cd`. Trusted JSON CLI adapters receive the same cwd and `workspace`. Both receive the role sandbox contract. A provider can impose additional restrictions or lack authorization. Local checks cannot prove provider-side access. No sandbox permissions are requested automatically.
 
 `autodev setup --preview` is the read-only Smart Setup extension path for an existing `.autodev/config.json`. It inspects browser manifests, conventional config files at the project root, test/spec files, project names/devices/viewports, literal routes and Playwright `webServer` settings. It distinguishes a declared package from a locally installed CLI. It proposes a Playwright gate only when it can confirm desktop and mobile projects, a real Playwright test spec and route, and a loopback server command whose port and host can be made dynamic without shell evaluation. Cypress and incomplete configurations are reported with the missing evidence; multiple or nested workspace configs require owner configuration in this version. The orchestrator does not guess a server command or install a browser.
 
@@ -358,7 +368,9 @@ The planner inspects commits since the latest reachable stable SemVer tag (or ex
 ## Safety and candidate integration
 
 - Target repo must be clean and committed at startup. Each run creates a separate local candidate worktree and branch.
-- Worktrees are persisted under `~/.agent-orchestrator/worktrees/` (override via `AUTODEV_WORKTREE_ROOT`).
+- New worktrees use `<project>/.agent-orchestrator-<run-id>/candidate` and sibling worker directories. A private ignore file in the new directory keeps them out of the parent Git status. Exclude these directories from tools that scan ignored files.
+- An explicit `AUTODEV_WORKTREE_ROOT` selects the parent. An inaccessible or unsafe override stops the run. Unset it to use project-local placement. Resume uses the original recorded worktree, including earlier external paths.
+- On interruption, inspect `autodev status` and `git worktree list`. Preserve uncommitted changes. A changed branch, missing checkout, unrelated edits or uncertain operation blocks continuation. Resume permits a dirty candidate only when it matches the previously recorded staged task tree. Use `autodev unlock` only after confirming the old lock owner stopped. Candidates, partial checkouts and branches remain available for inspection.
 - Dependency manifests, environment files, project control files, agent instructions and orchestrator submodule are protected. Changing them requires owner intervention.
 - One active run per repository; an interrupted command with uncertain outcome is not automatically repeated. Stale lock removal checks the PID.
 - Neither agent nor orchestrator is authorized to merge, push or deploy. Review `git diff <base>...autodev/<run-id>` and merge deliberately when ready.

@@ -3,8 +3,11 @@ import { modelFor } from './providers.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
 import { mkdir, stat } from 'node:fs/promises';
 import { recoverableProviderPause } from './providerPause.mjs';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import {
+  inspectWorkspace, createCandidateRoot, addCandidate, checkCandidateIdentity,
+  checkRoleAccess, checkTrackedFiles, checkProvider, WorkspaceError
+} from './workspace.mjs';
+import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { execute, git, passed } from './process.mjs';
@@ -149,9 +152,19 @@ function session(project, state, onEvent) {
       throw new Blocked(state.resources.stop);
     }
   }
+  async function admit(candidate, role, paths) {
+    if (paths && protectedChanges(paths,state.config).length) {
+      throw new WorkspaceError('Developer scope includes protected paths','Inspect the plan and resolve the protected scope before retrying.');
+    }
+    const cwd = await checkCandidateIdentity(project, candidate);
+    await checkProvider(cwd, state.config);
+    await checkRoleAccess(cwd, role, paths);
+    budget();
+  }
   async function agent(role, params) {
     budget();
     assert(state.agentCalls < state.config.limits.maxAgentCalls, 'Agent call limit reached.');
+    await admit(state, role, role === 'developer' ? params.task.paths : []);
     const n = ++state.agentCalls;
     state.inFlight = role;
     await save();
@@ -272,7 +285,8 @@ function session(project, state, onEvent) {
         const w={index,worktree,branch,expectedHead:wave.base,status:'preparing'};
         wave.workers.push(w);
         await save();
-        await git(project.root,'worktree','add','-b',branch,worktree,wave.base);
+        await addCandidate(project.root,w);
+        await checkCandidateIdentity(project,w);
         const workspace={...w,config:state.config};
         const setup=await commands('worker-setup',state.config.setup,undefined,workspace);
         assert(setup.every(p=>p.passed),'Worker setup failed: '+failEvidence(setup));
@@ -287,6 +301,10 @@ function session(project, state, onEvent) {
       budget();
       assert(state.agentCalls+calls.length<=state.config.limits.maxAgentCalls,'Parallel call budget exhausted.');
       assert(state.config.limits.maxReportedTokens-(state.budgetTokens ?? state.reportedTokens)>=calls.length*state.config.parallel.tokenReservePerWorker,'Parallel token reservation unavailable.');
+      for (const {w,task} of calls) {
+        await checkTrackedFiles(w.worktree);
+        await admit(w,'developer',task.paths);
+      }
       // Reserve all call IDs before dispatch. Only the parent writes run state.
       for(const call of calls) { call.n=++state.agentCalls; call.w.agentCall=call.n; call.w.status='running'; }
       wave.status='running';state.phase='parallel-developing';state.inFlight='parallel-developers';
@@ -560,12 +578,14 @@ function session(project, state, onEvent) {
       state.status = 'running';
       state.question = null;
       delete state.blockedAt;
+      delete state.workspaceIssue;
       await save();
       started=true;
       emit('run.started',{});
       previousPhase=state.phase;
       emit('phase.started',{phase:state.phase.startsWith('task:')?'task':state.phase});
-      await assertBranch(state);
+      await checkCandidateIdentity(project,state);
+      await assertAllowed(state);
       const policy = verificationDecision([],classify(state.goal.domains || []));
       state.verification.constraints = policy.constraints;
       if (policy.conflict) {
@@ -582,6 +602,9 @@ function session(project, state, onEvent) {
         state.setupDone = true;
         await save();
       }
+      // Verify the future writer before paying for discovery or a read-only plan.
+      await checkTrackedFiles(state.worktree);
+      await admit(state,'developer');
       await baseline();
       await discover();
       if (!state.tasks.length) {
@@ -618,6 +641,7 @@ function session(project, state, onEvent) {
     } catch (error) {
       state.status = 'blocked';
       state.question = error instanceof Error ? error.message : String(error);
+      if (error instanceof WorkspaceError) state.workspaceIssue = error.hint;
       state.blockedAt=now();
       await save();
       emit('approval.required',{reason:state.inFlight?'uncertain-operation':'inspect-private-report'});
@@ -631,7 +655,7 @@ function session(project, state, onEvent) {
 export async function startRun(project, explicitGoal, preferences = {}, {supervise = false, onEvent} = {}) {
   const release = await acquireLock(project);
   try {
-    assert(await clean(project.root), 'Project must have a clean committed working tree. Commit config and changes first.');
+    const location = await inspectWorkspace(project.root, process.env, {locked:true});
     const config = applyPreferences(validateConfig(await readJson(join(project.root, '.autodev', 'config.json'))), preferences);
     const goal = await selectGoal(project, explicitGoal);
     if (browserTaskRequired(goal) && !configuredBrowserCoverage(config).configured) {
@@ -641,14 +665,13 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
     const base = await git(project.root, 'rev-parse', 'HEAD');
     const id = new Date().toISOString().replace(/[^0-9]/g, '').slice(0,14) + '-' + randomUUID().slice(0,8);
     const directory = runDir(project, id);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const worktreeRoot = resolve(process.env.AUTODEV_WORKTREE_ROOT || join(homedir(), '.agent-orchestrator', 'worktrees'));
-    await mkdir(worktreeRoot, { recursive: true, mode: 0o700 });
-    const worktree = join(worktreeRoot, id);
+    await mkdir(directory, {mode:0o700});
+    const worktree = await createCandidateRoot(location,id);
     const branch = 'autodev/' + id;
-    await git(project.root, 'worktree', 'add', '-b', branch, worktree, base);
+    await addCandidate(project.root,{worktree,branch,expectedHead:base});
     const state = {
       version: 2, id, goal, config, context, base, expectedHead: base, worktree, branch,
+      workspace: {root:project.root, parent:location.base},
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
       retryCount:0, presentationFiles:[], status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
@@ -670,6 +693,11 @@ export async function resumeRun(project, id, answer, {onEvent} = {}) {
     assert(state.status !== 'ready', 'Run already accepted.');
     assert(!state.resources?.stop,state.resources?.stop);
     assert(typeof answer === 'string' && answer.trim(), 'Resume requires explicit owner guidance using --answer.');
+    if (state.workspace && state.workspace.root !== project.root) {
+      throw new WorkspaceError('Run belongs to another checkout','Resume from the original project root.');
+    }
+    assert(state.id === id && state.branch === 'autodev/'+id, 'Saved candidate identity differs from run ID. Inspect the original checkout.');
+    const canonical = await checkCandidateIdentity(project,state);
     if (state.unknownUsageCalls === 1 && ['planner','developer','reviewer'].includes(state.agentUsage?.at(-1)?.role)) {
       const directory = runDir(project,id);
       const role = state.agentUsage.at(-1).role;
@@ -706,6 +734,16 @@ export async function resumeRun(project, id, answer, {onEvent} = {}) {
     assert(!state.parallel || state.parallel.activeWave==null || state.parallel.waves[state.parallel.activeWave]?.status==='prepared','Incomplete parallel wave; inspect retained worktrees and start a new run.');
     assert(!state.inFlight, 'Previous command outcome is uncertain; inspect worktree and logs. Start a new run from a validated commit if needed.');
     assert(typeof answer === 'string' && answer.trim(), 'Resume requires explicit owner guidance using --answer.');
+    state.worktree = canonical;
+    // A previously staged, verified snapshot may be resumed. Never fold fresh
+    // user edits into a repair or overwrite them with a developer dispatch.
+    if (!await clean(canonical)) {
+      const gate = state.gateHistory.at(-1);
+      if (!gate?.tree || gate.stage !== 'task') {
+        throw new WorkspaceError('Unverified candidate edits', 'Inspect and preserve the changes before resuming.');
+      }
+      await assertSnapshot(state,gate.tree);
+    }
     if(state.parallel?.activeWave!=null) {
       // New owner guidance may invalidate already-prepared proposals. Preserve
       // their worktrees but do not integrate a stale patch after an interruption.

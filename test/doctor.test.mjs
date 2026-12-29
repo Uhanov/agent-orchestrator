@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { diagnoseProject, formatDoctorReport, resolveProviderCommand } from '../src/doctor.mjs'
+import { git } from '../src/process.mjs'
 import { DEFAULT_CONFIG } from '../src/project.mjs'
 import { REQUIRED_CAPABILITIES } from '../src/providers.mjs'
 
@@ -46,6 +47,8 @@ test('doctor distinguishes configuration from execution without running provider
   const marker = join(root, 'must-not-be-created')
   const config = validConfig(marker)
   await writeConfig(root, config)
+  await git(root,'add','.autodev/config.json')
+  await git(root,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-m','test config')
   const configBefore = await readFile(join(root, '.autodev', 'config.json'), 'utf8')
 
   const result = runDoctor(root)
@@ -58,6 +61,7 @@ test('doctor distinguishes configuration from execution without running provider
   assert.match(result.stdout, /Provider command: AVAILABLE/)
   assert.match(result.stdout, /authorization and model availability: NOT CHECKED/)
   assert.match(result.stdout, /Overall status: CONFIGURED/)
+  assert.match(result.stdout, /Workspace: ACCESSIBLE/)
   assert.match(result.stdout, /Execution: UNVERIFIED/)
   assert.doesNotMatch(result.stdout, /Overall status: READY/)
   await assert.rejects(readFile(marker), { code: 'ENOENT' })

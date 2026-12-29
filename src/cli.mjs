@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
 import { initProject, openProject, listRuns, unlock, readJson, validateConfig, projectRoot, runDir, backlogQueue } from './project.mjs';
+import { WorkspaceError } from './workspace.mjs';
 import { startRun, resumeRun } from './engine.mjs';
 import { interactiveRequest } from './preferences.mjs';
 import { planRelease, releaseMarkdown } from './release.mjs';
@@ -98,7 +99,7 @@ try {
     }
   }
 } catch (error) {
-  if(output) output.emit(event(null,null,'run.failed',{reason:blockerCategory(error instanceof Error?error.message:String(error))}));
+  if(output) output.emit(event(null,null,'run.failed',{reason:error instanceof WorkspaceError ? error.hint : blockerCategory(error instanceof Error?error.message:String(error))}));
   console.error(output?'Agent Orchestrator command rejected; inspect local diagnostics.':error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 }

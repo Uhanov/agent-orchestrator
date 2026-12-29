@@ -1,59 +1,43 @@
-import { constants } from 'node:fs'
-import { access, readFile, stat } from 'node:fs/promises'
-import { delimiter, extname, join, posix, resolve, win32 } from 'node:path'
+import { readFile, readdir, realpath } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { providerCommand, resolveProviderCommand } from './command.mjs'
+import { git } from './process.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { inspectWorkspace, checkCandidateIdentity } from './workspace.mjs'
 import { projectRoot, validateConfig } from './project.mjs'
 import { browserTaskRequired, configuredBrowserCoverage, discoverBrowserQA } from './browser.mjs'
+
+export { resolveProviderCommand }
 
 const hasArgv = (command) =>
   Array.isArray(command) && command.length > 0 && command.every((value) => typeof value === 'string' && value.length > 0)
 
-function providerCommand(config) {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return null
-  if (config.provider === undefined || config.provider?.kind === 'codex') {
-    return { name: 'Codex CLI', command: config.codex?.command }
+// Historical confirmation is separate from the current, provider-free preflight.
+async function previousExecution(root, workspace, config) {
+  const dir = join(workspace.common,'autodev')
+  try {
+    const ids = await readdir(join(dir,'runs'))
+    const id = ids.filter(name => /^\d{14}-[a-f0-9]{8}$/.test(name)).sort().at(-1)
+    if (!id) return null
+    const path = join(dir,'runs',id,'state.json')
+    if (await realpath(path) !== path) return null
+    const state = JSON.parse(await readFile(path,'utf8'))
+    if (state.id !== id || state.status !== 'ready' || state.inFlight || state.unknownUsageCalls !== 0 ||
+        state.workspace?.root !== root || state.workspace.parent !== workspace.base ||
+        !isDeepStrictEqual(state.config,config) || !state.finalEvidence?.length ||
+        state.base !== await git(root,'rev-parse','HEAD')) return null
+    const cwd = await checkCandidateIdentity({root,dir},state)
+    if (await git(cwd,'--no-optional-locks','status','--porcelain','--untracked-files=normal')) return null
+    return id
+  } catch {
+    // Removed, incomplete and unreadable run artifacts cannot prove execution.
+    return null
   }
-  if (config.provider?.kind === 'json-cli') {
-    return { name: 'JSON CLI adapter', command: config.provider.command }
-  }
-  return { name: `Unsupported provider (${String(config.provider?.kind ?? 'unknown')})`, command: null }
 }
 
-function commandCandidates(command, root, env, platform) {
-  const paths = platform === 'win32' ? win32 : posix
-  const separator = platform === 'win32' ? ';' : delimiter
-  const extensions =
-    platform !== 'win32' || extname(command)
-      ? ['']
-      : (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')
-  const hasPath = paths.isAbsolute(command) || command.includes('/') || command.includes('\\')
-  if (hasPath) {
-    const file = paths.isAbsolute(command) ? command : paths.resolve(root, command)
-    return extensions.map((extension) => file + extension)
-  }
-
-  return (env.PATH || '')
-    .split(separator)
-    .map((directory) => (directory && paths.isAbsolute(directory) ? directory : paths.resolve(root, directory || '.')))
-    .flatMap((directory) => extensions.map((extension) => paths.join(directory, command + extension)))
-}
-
-export async function resolveProviderCommand(command, root, env = process.env, platform = process.platform) {
-  if (!Array.isArray(command) || typeof command[0] !== 'string' || !command[0].trim()) return null
-  const accessMode = platform === 'win32' ? constants.F_OK : constants.X_OK
-  for (const candidate of commandCandidates(command[0], root, env, platform)) {
-    try {
-      await access(candidate, accessMode)
-      if ((await stat(candidate)).isFile()) return candidate
-    } catch {
-      // A PATH candidate that cannot be inspected is unavailable locally.
-    }
-  }
-  return null
-}
-
-function result({ root, configState, validation, finalChecks, provider, browser, exitCode }) {
-  return { root, configState, validation, finalChecks, provider, browser, exitCode,
-    execution: { status: 'unverified' } }
+function result({ root, configState, validation, finalChecks, provider, browser, workspace = {status:'not-checked'}, previousRun = null, exitCode }) {
+  return { root, configState, validation, finalChecks, provider, browser, workspace, exitCode,
+    execution: { status: 'unverified', previousRun } }
 }
 
 export async function diagnoseProject(path, { env = process.env, platform = process.platform, goal = '' } = {}) {
@@ -151,7 +135,13 @@ export async function diagnoseProject(path, { env = process.env, platform = proc
       ? 'A browser gate is discoverable but not owner-approved in .autodev/config.json. Review `autodev setup --preview`, then apply with `autodev setup --apply`.'
       : 'No complete desktop/mobile browser gate is configured. Review the detected tool details and configure an owner-approved runtime gate.' } : {})
   }
-  const ready = validation.passed && finalChecks.status === 'configured' && provider.status === 'available' && (!browserRequired || browserCoverage.configured)
+  let workspace
+  try {
+    workspace = await inspectWorkspace(root, env)
+  } catch (error) {
+    workspace = { status:'blocked', reason:error.message }
+  }
+  const configured = validation.passed && finalChecks.status === 'configured' && provider.status === 'available' && (!browserRequired || browserCoverage.configured)
   return result({
     root,
     configState: 'found',
@@ -159,7 +149,9 @@ export async function diagnoseProject(path, { env = process.env, platform = proc
     finalChecks,
     provider,
     browser,
-    exitCode: ready ? 0 : 1,
+    workspace,
+    previousRun: configured && workspace.status === 'accessible' ? await previousExecution(root,workspace,config) : null,
+    exitCode: configured && workspace.status === 'accessible' ? 0 : 1,
   })
 }
 
@@ -214,7 +206,13 @@ export function formatDoctorReport(diagnosis) {
     `Provider command: ${providerCommand}`,
     ...browserLines,
     'Provider authorization and model availability: NOT CHECKED (local-only diagnostic)',
-    'Execution: UNVERIFIED (candidate workspace, sandbox, provider and gates)',
+    ...(diagnosis.provider.status === 'unavailable' ? ['Action: Check PATH or configure an accessible absolute provider executable.'] : []),
+    'Workspace: ' + diagnosis.workspace.status.toUpperCase() + ' (local preflight)',
+    ...(diagnosis.workspace.base ? ['Worktree parent: ' + diagnosis.workspace.base] : []),
+    ...(diagnosis.workspace.reason ? [diagnosis.workspace.reason] : []),
+    'Role requirements: read-only for planning and review, workspace-write for development.',
+    'Execution: UNVERIFIED (candidate, provider sandbox and gates require run evidence)',
+    ...(diagnosis.execution.previousRun ? ['Previous execution: CONFIRMED for run ' + diagnosis.execution.previousRun + ' on this base and configuration.'] : []),
     `Overall status: ${ready ? 'CONFIGURED' : diagnosis.exitCode === 2 ? 'ERROR' : 'NEEDS ATTENTION'}`,
     `Exit code: ${diagnosis.exitCode}`,
   ].join('\n')

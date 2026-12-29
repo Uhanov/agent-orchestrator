@@ -55,7 +55,7 @@ export function snapshot(project, s, at = new Date().toISOString()) {
     checks:(s.gateHistory || []).map(h=>({stage:h.stage,checks:h.checks.map(c=>({id:safeText(c.id),status:c.passed?'Completed':'Failed',reused:!!c.reused,
       browser:c.runtime?.browser ? {tool:safeText(c.runtime.browser.tool),visualReview:safeText(c.runtime.browser.visualReview),errors:c.runtime.browser.errors?.length,overflows:c.runtime.browser.overflows?.length,projects:c.runtime.browser.projects?.map(safeText),viewports:c.runtime.browser.viewports?.map(v=>safeText(typeof v==='string'?v:v.name+' '+v.width+'x'+v.height))} : undefined,
       artifacts:c.runtime?.artifacts?.map(a=>({path:safeText(a.path),sha256:a.sha256}))})),skipped:h.skipped.map(safeText)})),
-    ownerAction:s.status==='blocked',uncertain:s.status==='blocked'&&!!s.inFlight,blocker:s.status==='blocked'?blockerCategory(s.question):null};
+    ownerAction:s.status==='blocked',uncertain:s.status==='blocked'&&!!s.inFlight,blocker:s.status==='blocked'?(s.workspaceIssue ? safeText(s.workspaceIssue) : blockerCategory(s.question)):null};
 }
 export function event(project, s, type, data = {}, at = new Date().toISOString()) {
   return {version:1,type,at,runId:s?.id ?? null,...(s?{state:snapshot(project,s,at)}:{}),data};
