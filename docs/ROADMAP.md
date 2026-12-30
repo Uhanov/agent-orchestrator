@@ -164,7 +164,7 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 ## Optional Agent Skills integration
 Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-skills registry. Keep both projects independent. Provider-specific usage confirmation, real-world relevance and revision pinning remain subject to field validation.
 
-### 6. Real-World Acceptance — baseline passed, comparison blocked by budget
+### 6. Real-World Acceptance — baseline passed, Direct blocked by routing
 
 - Full local acceptance passed once: `npm test` 149/149 and `npm run check`.
 - The two cart copies used for the December 30 pilot were clean and identical at `b282005c25752989295daa56b63ee8d6483d923f`.
@@ -175,3 +175,11 @@ Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-sk
 - The Checkout task file was 314 UTF-8 bytes. Cumulative provider input was 52,568 tokens including 44,433 cached. Output was 383. The 52,951 total exceeded the pair budget by 32,951. Usage arrived at turn completion, so the pre-call check could not enforce a hard ceiling.
 - Only cart.mjs changed, HEAD stayed fixed and the independent UI gate passed once for empty and populated carts. Orchestrator Direct was skipped before dispatch. No paired overhead or 10% assessment is available.
 - Direct Mode, Standard, Full and whole-system real-world readiness remain unproven.
+
+#### December 30 — Direct-only follow-up
+
+Run `20261230083745-bc18d876` reused the baseline and original task. The isolated copy at `9f87927` differed from `b282005` only in launch configuration (60,000 tokens, gpt-6-luna, developer-only wrapper enforcing low effort and no subagents). The comparison threshold was 58,246 tokens.
+
+The router matched “dependencies” in “use no dependencies” and selected Full. The wrapper rejected the Planner invocation with exit 70 before starting a model turn. The run counted one failed adapter attempt with unknown usage. No coding agent ran, no skill was selected, no files changed in the candidate and no verification ran. Wall time of 0.51 s measures rejection only. No retries or post-launch interventions occurred.
+
+Direct was unreachable under the original wording. The separate no-commit instruction also prevents the current commit step from reaching ready if implementation succeeds. That step was not exercised. Quality, latency and token overhead remain unmeasured.
