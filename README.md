@@ -1,17 +1,19 @@
 # Agent Orchestrator
 
-**Stage 6 is complete for the Direct Checkout scenario.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. Routing and optional skill selection run locally before model dispatch. The live Checkout pilot completed with one Direct developer and the same output as the baseline (+8.1% total tokens). The duplicate configured check seen in that pilot was fixed and verified locally with the fake agent. Standard and Full still await live acceptance. Measuring token savings requires more real tasks.
+**Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
+
+The proposed default is to keep the current coding agent working in its existing conversation. Protect the owner's scope, measure the full cost of an accepted outcome and add help only for a demonstrated need. Task difficulty alone never justifies another model call.
+
+**What ships today.** The dependency-free Node CLI runs a managed workflow. Even Direct starts a separate provider invocation. Existing `run`, `resume`, verification and Git policies still apply. `stats` can observe supported history after the fact. The [target architecture](#target-architecture) and [migration gates](docs/ROADMAP.md) are proposals pending approval. No native session attachment or live Guardian control is implied.
+
+Checkout Direct matched the saved baseline output with 8.11% more tokens. The duplicate gate was fixed locally. Standard and Full still lack live acceptance. The [comparison protocol](test/fixtures/reliability/README.md) is not evidence of savings.
 
 For a goal such as `do not commit`, successful verification leaves the reviewed changes staged in the candidate worktree. Locate it with `git worktree list` using the reported branch, then inspect `git diff --cached` there. The branch HEAD alone does not contain these edits. Explicit negative clauses such as `use no dependencies` remain in the agent instructions while routing evaluates the requested changes.
 
 
-**Describe an outcome. Let agents manage the development loop. Retain control of the result.**
-
-Agent Orchestrator is a dependency-free local CLI for bounded, goal-driven software development. It selects roles for the requested work and retains ownership of verification, budgets, candidate commits and acceptance.
-
-The core is language-agnostic and supports Codex CLI and trusted JSON CLI provider adapters. It runs locally without a hosted orchestration service. Any coding provider usage costs follow the selected provider’s pricing.
-
 ## Quick start
+
+To keep work in the current conversation, follow [Staying in the current chat](docs/AI_BOOTSTRAP.md#staying-in-the-current-chat). Existing local stats can read available history without launching another agent. The setup below is for an explicitly managed run.
 
 Requirements: Node.js 22+, Git, and an authenticated Codex CLI or a trusted coding provider implementing the [JSON CLI contract](#provider-adapter-contract).
 
@@ -226,9 +228,68 @@ The wrapper gets `--request /private/path/request.json` (version, role, model, s
 
 The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. Role-specific models are configured through `codex.models`, including for JSON CLI wrappers. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. Other coding executors can integrate through this contract using a compatible trusted wrapper.
 
+## Target architecture
+
+### One owner request, one execution authority
+
+Start with the unmodified request, project rules and current session. Preserve model, effort, context, tools, Skills and follow-up history. The host agent plans, edits and tests within its existing authority. A local policy check identifies required evidence and actions that must remain under owner or engine control. A host that cannot enforce mandatory controls is ineligible for those actions. Observation never grants permission to edit, execute checks, accept or commit.
+
+For each required outcome, check existing evidence first. Prefer the host's available native ability, then a deterministic local tool. Delegate only a remaining concrete obligation such as independent review, required specialist expertise or owner-requested parallel work. Record the gap, expected benefit, added budget and completion condition. Complexity may raise evidence requirements but cannot select another agent. Missing optional capabilities trigger no work. Preserve mandatory gates, sandbox, data boundaries, budgets and explicit owner restrictions. Block the affected action if there is no authorized way to satisfy it.
+
+Integration order depends on the operation. Use the existing conversation when the host supports it. Otherwise observe accessible events or history while the user continues in chat. Use a documented API or MCP operation only for the specific authorized action. A CLI process is a new invocation unless continuity is proven. Disclose that boundary and its cost before using it. The standalone managed engine remains available when explicitly chosen or required and authorized. Never silently replay an active goal. Failure, rate limits and permission denials are not requests for another provider.
+
+### Capability Discovery
+
+Extend the existing provider probes and Doctor with one local record per operation. Record provider and adapter version, host surface, workspace, session scope, permissions, source, observation time, limitations and status. Separate read, invoke, cancel and resume. Cache by that scope and configuration fingerprint. Invalidate on version, policy, identity or workspace change. Historical success cannot override a current denial.
+
+| Status | Evidence and decision |
+| --- | --- |
+| supported | A version-matched documented interface or observed operation establishes the specific ability and prerequisites are satisfied. Use only if required. |
+| unsupported | An authoritative contract explicitly excludes the operation. Consider alternatives only for a real need. |
+| unavailable | An otherwise known operation is currently blocked by configuration, permissions, authentication, missing executable or runtime limits. Report the reason. |
+| unknown | Evidence is absent, stale, contradictory or insufficient. Do not rely on it for mandatory work. |
+
+Read trusted manifests, local help/version flags, configuration and already available runtime receipts. Do not issue paid probes, read credentials or test access by widening permissions. Distinguish planning from implementation, session identity from continuation, context visibility from mutation, native subagents from parallel scheduling, Skills discovery from activation, MCP discovery from tool authorization, tool use from test execution, independent verification from self-checks, model selection from effort control, live from terminal usage, process ownership from cancellation, and retry from checkpoint recovery.
+
+**Current adapter boundaries.** In this repository `providers.mjs` inspects Codex flag placement. `roles.mjs` starts ephemeral structured jobs. `exec` help or a saved session ID proves neither attachment to an active editor conversation nor control of internal tools. `analytics.mjs` reads available local rollouts. It cannot stop the host. The trusted JSON CLI contract exchanges a request and response with declared sandbox, structured output and usage capabilities. Its declarations do not establish native sessions, independent review or streaming. Doctor separates configuration and workspace evidence. No current adapter guarantees live token enforcement, native delegation, provider-wide cancellation or MCP access.
+
+### Resource Guardian and context
+
+Activate observation automatically for every available signal. Zero configuration means inheriting owner policy and discovering local evidence without a questionnaire. Do not invent a budget, spend money to discover capabilities, or require model tiers. With only a terminal receipt, report retrospectively. With a trusted stream, update actual input, cached subset, output and remaining budget. Report raw and weighted consumption separately. Warn on repeated reads, unchanged failing checks and spend without progress. A warning can suppress another orchestrator dispatch, not commands hidden inside the provider.
+
+| Observation | Response |
+| --- | --- |
+| Active with progress | A new relevant diff, verified criterion, completed tool milestone or improved check resets the soft progress window. Allow bounded extensions within hard limits. |
+| Active without progress | Repeated actions, tool loops or the same failure on the same inputs consume the stall allowance. Warn, stop optional work and require new evidence before retrying. |
+| Suspected stall or unknown | Silence, a stdin notice or a slow check alone is inconclusive. Use a supported health probe, otherwise disclose missing visibility. |
+| Confirmed hang | A failed liveness contract or confirmed blocked process with no forward path permits cancellation only of owned work via a supported control. Save receipts and candidate identity before recovery. |
+
+Hard deadlines, scope, safety and budget stops always win. Do not promise an in-flight cap. With unknown usage pause further metered dispatch until reconciled. Preserve user edits, never overlay another checkout, and resume only with compatible evidence. Keep one task ledger and one check receipt per validated set of inputs. Reuse trusted fresh evidence only when policy permits. Keep native context in place. Pass delegates just their scope, file references and versions, constraints, relevant decisions, unresolved criteria and short check receipts. Request missing slices on demand. No automatic AI summaries, full log forwarding or mandatory project rereads.
+
+### Component reuse and boundaries
+
+These are proposed selection boundaries, not new configuration flags. Core resolves obligations, the provider adapter reports available operations, and only the selected executor owns writes. Disabling an implementation never disables its mandatory obligation.
+
+| Layer and existing component | Need and native substitute | Independent activation, inputs and overhead |
+| --- | --- | --- |
+| Core · contracts, workspace, policy, verification rules | Owner scope, safety and evidence remain authoritative across hosts | Always evaluate applicable rules from the goal, workspace and permissions. Local reads only. |
+| Core · resources, tokenUsage, analytics, presentation | Track progress, usage and acceptance from native receipts | Activate each observable signal automatically. Use existing state, counters and event IDs. Bound local I/O and omit unavailable metrics. |
+| Native Integrations · providers, Doctor, process, history reader | Discover actual operations and transport receipts | Enable only the matching adapter and probes. Reuse versioned evidence. Avoid launching a CLI for observation. |
+| Optional Capabilities · Planner | Native planning usually suffices. Separate planning only for a required deliverable or dependency plan the host cannot supply | Off by default. Pass constraints and dependency boundaries. Costs a turn and additional context. |
+| Optional Capabilities · Reviewer | Use native independent review with verified separation. Self-review cannot meet an independence requirement | Enable for a required independent verdict. Supply diff, criteria and receipts. Costs review time and tokens. |
+| Optional Capabilities · multi-agent roles and supervision | Prefer native specialists and subagents for a concrete missing skill or separate authority | Select only required roles. Assign provider, model and budget per role. No standing supervisor. Account for dispatch and handoff costs. |
+| Optional Capabilities · scheduler and parallel workers | Prefer native parallelism with observable ownership and cancellation | Enable only for independent scopes and a justified latency benefit. Use a dependency graph, write sets and shared budget reservations. Serialize conflicts and verify integration. Parallel work adds coordination and peak spend. |
+| Optional Capabilities · worktrees | Use the host workspace when permitted. Isolate unsafe overlapping edits or required candidate reviews | Create only necessary candidates using base identity and dirty-state checks. Setup costs disk and time. Retain unresolved changes. |
+| Optional Capabilities · quality gates and runtime QA | Accept equivalent trusted native receipts when permitted | Run only missing or stale required evidence against exact inputs. Fresh runtime checks remain mandatory where required. Cost is tool time and artifacts. |
+| Optional Capabilities · Skills | Prefer native discovery and explicit use evidence | Supply a relevant local reference only for a gap. No registry scan or injection when redundant. Measure added bytes. |
+| Optional Capabilities · checkpoints | Prefer supported session recovery | Save minimal missing tree, policy and receipt references for interrupted managed work. No duplicate conversation storage. Costs local persistence. |
+| Optional Capabilities · model routing | Preserve host model and effort | Change only through a supported interface, within approved choices and for a measured need. Include switching and context loss in cost. |
+| Legacy Compatibility · engine, roles, CLI, schemas | Preserve existing Direct, Standard, Full, JSON CLI, event and resume contracts | Explicit managed runs use the existing state machine and its costs. Resume with the original execution semantics. |
+| Experimental · adaptive strategy, API/MCP bridges, editor integrations | Evaluate only against supported interfaces and paired evidence | Disabled until validated. No prerequisite for chat use or the first migration stage. |
+
 ## Adaptive execution
 
-Use ordinary goal text with the existing run command. For example, `autodev run --format chat --goal "Change padding to 16px in cart.css"`. No routing config, backlog or separate planning request is needed. The usual provider and approved project checks still apply. Smart Setup can detect them from a supported project.
+The following describes the current managed engine. Use ordinary goal text with the existing run command. For example, `autodev run --format chat --goal "Change padding to 16px in cart.css"`. No routing config, backlog or separate planning request is needed. The usual provider and approved project checks still apply. Smart Setup can detect them from a supported project.
 
 | Execution | Initial roles | Evidence |
 | --- | --- | --- |
@@ -236,7 +297,7 @@ Use ordinary goal text with the existing run command. For example, `autodev run 
 | Standard | Developer, Reviewer | Bounded change such as a calculation. Task review carries to final acceptance on the same tree with unchanged receipts. New final checks can require a second review. |
 | Full | Planner, Developer, Reviewer | Structured, unclear, risky or cross-module work follows the existing plan and independent final review. Supervision and parallel planning still require owner configuration or invocation. |
 
-The initial summary shows the route, reason, roles, first requested model, selected Skills and verification policy. Execution mode and verification level are independent. Full execution never grants regression permission. Direct still runs applicable gates and checks scope, file mode, tree identity, budgets and commit parent. Missing proof blocks acceptance. An explicit no-commit instruction leaves the candidate staged and blocked before commit. Put mandatory review requirements in project rules, for example “Independent review required” or “Mandatory Planner”. Text matching is conservative and cannot interpret every instruction.
+The initial summary shows the route, reason, roles, first requested model, selected Skills and verification policy. Execution mode and verification level are independent. Full execution never grants regression permission. Direct still runs applicable gates and checks scope, file mode, tree identity, budgets and commit parent. Missing proof blocks acceptance. An explicit no-commit instruction permits verified staged completion without a commit. Put mandatory review requirements in project rules, for example “Independent review required” or “Mandatory Planner”. Text matching is conservative and cannot interpret every instruction.
 
 The existing resource tiers select models within owner configuration. Without tiers the role override or provider default applies. There is no model enumeration, price lookup or new model ID. See [optional local Skills](docs/AGENT_SKILLS.md) and [fixture measurements](test/fixtures/reliability/README.md).
 
@@ -517,4 +578,4 @@ If a Codex turn finished a blocked run, use this entry in the local stats labels
 }
 ```
 
-The final message must reference exactly one matching run ID. Stats retains the blocked run, per-role receipts and the external outcome separately. External checks are owner-supplied metadata, not internal gate receipts or user acceptance. The external token delta covers the entire enclosing turn, including coordination. It requires valid cumulative snapshots before and during that turn. Its tokens and duration must not be added again to the full Codex session. Missing role usage leaves total cost unknown. Use `knownLifecycleTokens` only as partial evidence. No raw messages are cached.
+The final message must reference exactly one matching run ID. Stats retains the blocked run, per-role receipts and the external outcome separately. External checks are owner-supplied metadata, not internal gate receipts or user acceptance. The external token delta covers the entire enclosing turn, including coordination. It requires valid cumulative snapshots before and during that turn. Its tokens and duration must not be added again to the full Codex session. Missing role usage leaves total cost unknown. The current `knownLifecycleTokens` field assumes disjoint usage. If parent coverage is unknown, discard this sum even as a lower bound. Report the two meters separately and mark the lifecycle total unknown. See the [nested-turn accounting case](docs/ROADMAP.md#nested-turn-accounting). No raw messages are cached.

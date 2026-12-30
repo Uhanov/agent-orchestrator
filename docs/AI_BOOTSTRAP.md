@@ -4,6 +4,16 @@ You can ask a coding agent that has access to your project workspace and termina
 
 Before starting, ensure the project is a Git repository. The agent must preserve local edits and stop if a needed provider CLI is unavailable or unauthenticated.
 
+## Staying in the current chat
+
+For ordinary coding with optional measurement, the user can ask:
+
+> Keep this task in our existing conversation. Preserve my model, permissions and project rules. Use the existing local Orchestrator stats command after completion if available. Do not start a second agent or managed run for measurement.
+
+This is a manual host workflow today. If project policy requires managed execution or independent evidence, explain the requirement and preserve it. For observation alone, skip provider setup and candidate creation. When available, use `node tools/agent-orchestrator/src/cli.mjs stats --project . --format json` and report only attributable counters. History may lag or include unrelated tasks. Mark missing usage and acceptance unknown. Local history access does not permit live attachment, cancellation or resumption of the chat.
+
+The [proposed migration](ROADMAP.md) makes native execution and automatic Guardian observation the default where supported. It adds no command today. The following prompt explicitly requests the existing managed path, which launches a separate provider job. Do not infer that request from task complexity alone.
+
 ## Reusable setup prompt
 
 ```text
@@ -12,7 +22,7 @@ Work in the root of the currently open Git project. Set up and run Agent Orchest
 OUTCOME: [describe the result you want]
 OPTIONAL ACCEPTANCE CRITERIA: [list criteria, or ask me only if needed]
 MODEL / PROVIDER PREFERENCE: [provider and available model IDs, or ask me]
-RUN MODE: [economy, balanced, quality-first, or custom]
+OPTIONAL RESOURCE PREFERENCE: [inherit existing settings unless specified]
 TOKEN LIMIT: [optional; never exceed the project's configured ceiling]
 
 1. Read the project's AGENTS.md and relevant product, architecture, development, and testing guidance. Inspect git status first. Preserve existing edits; never reset, stash, overwrite, or commit unrelated user work.

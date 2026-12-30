@@ -1,10 +1,59 @@
 # Roadmap
 
-The product is goal-driven development orchestration, not a replacement model. Keep the owner in control of requirements, cost, release and external actions.
+**Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
-## Architecture Stabilization & Real-World Reliability — active priority
+## Proposed migration · awaiting approval
 
-Feature work is paused through the comparative acceptance review. Distribution, dashboard, MCP and editor integrations below are deferred. Keep the CLI, provider interfaces and existing state readable throughout migration.
+The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. It does not change shipped behavior. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
+
+Checkout showed equivalent output with higher total tokens and latency in a single Direct comparison. The field-layout incident showed overlapping diagnosis and a timeout after real tool activity. Neither establishes a general effect size. Optimize the entire accepted lifecycle, including repairs and failed attempts. A complex task can remain entirely native.
+
+### 1. Minimal Native Execution and measurement
+
+- Start in the existing coding chat. Reuse its session, request, context, model, tools and dialogue. With no attachment interface, leave execution with the host and use passive observation when available. Describe that limitation. Do not start a child model, planner, reviewer, worktree, installation or recap merely to observe.
+- Reuse the bootstrap guide, workspace checks, analytics reader and presentation. Discover just the local signals needed for this path. Activate Guardian observation automatically, even if only after completion. Current mandatory managed policies still require a compatible executor. Preserve explicit managed CLI behavior as rollback.
+- First exit gate: offline replay with and without telemetry shows zero additional agent calls, zero injected prompt bytes for passive observation, no duplicate checks or writes, and no fabricated acceptance. Measure local CPU, wall time, bytes read/written and startup overhead separately. Publish unsupported signals as unknown. Validate the accounting case below before using comparisons.
+
+### 2. Shared capability discovery
+
+- Extend provider probes and Doctor into the scoped four-state contract in the README. Use documented host interfaces and local evidence, without paid probes. Cache per operation and invalidate on changes. Expose read and control independently.
+- Exit with deterministic fixtures for supported, unsupported, unknown and unavailable operations, changed versions, stale evidence, missing permissions and partial event streams. An unknown optional ability adds no role. An unmet mandatory control blocks only the affected action.
+
+### 3. Resource Guardian and context reuse
+
+- Extend existing budgets, checkpoints and anti-loop signals. Automatically distinguish progress, repetition, inconclusive silence and confirmed hangs. Renew soft deadlines only on evidence, bounded by absolute time, budget and safety ceilings. Cancel only through supported controls. Never replay a live or unmetered session.
+- Use native results first, validate inputs before reusing gates and avoid repeated context transfer. Keep model and effort changes opt-in under owner policy. No AI-based monitoring or summarization.
+- Exit with replay cases for a long productive check, repeated reads, a blocked input pipe, interrupted tools, a budget breach and missing live usage. Confirm safe recovery without duplicate work or changes to the main checkout.
+
+### 4. On-demand delegation and compatibility
+
+- Introduce module selection around existing entry points incrementally. For every extra executor require a task obligation, permission, bounded cost and an observable result. Use native subagents first. Preserve managed specialists, different approved models and providers, parallel workers and independent review when needed. Never let a provider switch evade a denial.
+- A single coordinator assigns compact scoped handoffs, dependency edges, ownership, budgets and evidence. Count nested work once. Require safe separation, cancellation and integration checks for parallel execution. Otherwise serialize or stop. Existing managed commands, configuration, reports and in-flight checkpoints must keep working.
+- Exit with offline contracts for a complex native-only task, independent review, a missing optional skill, mixed-provider handoff, overlapping writes and worker failure. Disable each optional module independently without removing required evidence.
+
+### 5. Evidence before adaptation
+
+- Compare matched tasks under identical starting files, prompts, model/effort, permissions and acceptance criteria. Report native-only, observed native and delegated arms separately. New paid comparisons require separate authorization. Keep editor, dashboard and MCP implementation deferred.
+- Include failed attempts, repairs, follow-ups, independent checks, regressions, owner interventions and time to explicit owner acceptance. Report coverage, sample size, uncertainty, quality and missing costs. Keep unlinked histories descriptive. Missing acceptance time cannot be replaced by agent completion time.
+- Report attributable overhead separately: extra provider calls and metered delegate tokens, injected context bytes, discovery and orchestration CPU/wall time, verification time, handoffs and retries. Do not infer token cost from bytes. Show latency on the critical path and separate worker time. Paired total differences include model variability and are not a direct measure of overhead.
+- Only consider changing defaults after repeated comparable observations on representative projects demonstrate lower cost per accepted task without worse quality, safety or intervention rates. Keep a reversible policy and hold out validation cases. No keyword or difficulty threshold alone authorizes paid work.
+
+### Nested turn accounting
+
+The December 30 parent turn contained 135 cumulative snapshots, including two unchanged totals and no decreases. The last total before the turn was 1,326,526,996 and the closing total was 1,347,192,826. The difference is **20,665,830**: 20,545,337 input (20,228,693 cached, 316,644 uncached) plus 120,493 output. This is the whole parent turn, including coordination before and after the nested run. It is not the cost of the manual continuation alone.
+
+The nested Planner reported 287,351 tokens. Developer usage was unknown. The current analytics field `knownLifecycleTokens` adds parent and known nested usage and would show 20,953,181. Coverage of the child by the parent meter is unproven. Do **not** use that sum as a verified total, a lower bound or an overhead estimate. Task total, attributable overhead and cost per accepted result remain **unknown**. A linked completion and passing checks are not user acceptance.
+
+Required accounting contract for stage 1:
+
+1. Identify provider, meter, session, turn, invocation, parent and receipt. Preserve scope and provenance. Deduplicate replays across history, snapshots and role receipts. A shared project, timestamp or matching count alone does not establish identity.
+2. Difference monotone cumulative counters at matching boundaries. Apply uniquely identified increments only outside already covered intervals. Never sum repeated snapshots, add cached input twice or count a full session alongside a turn it contains. Missing boundaries, reset counters or ambiguous overlap yield unknown for the affected amount.
+3. For an inclusive parent meter count the parent once and use children only for attribution. For demonstrably exclusive meters add disjoint child usage once. If inclusion is unknown, show separate observations and suppress the combined value. Keep raw tokens separate from weighted policy charges. Never sum overlapping durations.
+4. Replay inclusive, exclusive, ambiguous, missing-child, duplicate and reset cases locally. Require idempotent imports and unknown totals for unresolved cost before enabling automated comparisons.
+
+## Architecture Stabilization & Real-World Reliability · historical record
+
+The following sections preserve previous milestones and evidence. Deferred feature lists are not commitments for the next implementation stage.
 
 ### Diagnosis
 
@@ -47,7 +96,7 @@ At the start of stabilization the engine combined admission, role dispatch, veri
 
 ### 6. Paired real-provider acceptance
 
-Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved budget. Compare all six tasks with direct coding under equal conditions. Publish per-case failures, interventions, actual usage, latency and call counts. Require measurable benefit with no loss of correctness or safety before resuming feature work.
+Historical plan: use the [cart protocol](../test/fixtures/reliability/README.md) with an approved budget. Compare all six tasks with direct coding under equal conditions. Publish per-case failures, interventions, actual usage, latency and call counts. Require measurable benefit with no loss of correctness or safety before resuming feature work.
 
 ## Earlier milestones and deferred plans
 
@@ -164,7 +213,7 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 ## Optional Agent Skills integration
 Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-skills registry. Keep both projects independent. Provider-specific usage confirmation, real-world relevance and revision pinning remain subject to field validation.
 
-### 6. Real-World Acceptance — Direct Checkout accepted
+## Real-World Acceptance — Direct Checkout evidence
 
 - Full local acceptance passed once: `npm test` 149/149 and `npm run check`.
 - The two cart copies used for the December 30 pilot were clean and identical at `b282005c25752989295daa56b63ee8d6483d923f`.
