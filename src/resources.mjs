@@ -1,3 +1,4 @@
+import { normalizeRequirements } from './contracts.mjs';
 import { classify } from './quality.mjs';
 
 export const TIERS = ['economy','standard','advanced','premium'];
@@ -21,7 +22,7 @@ export function resourceConfig(r) {
 
 export function taskLevel(task, domains=[], paths=[]) {
   const d=classify([...domains,...(task?.domains||[])],[...(task?.paths||[]),...paths]);
-  const scope=JSON.stringify([task?.title,task?.description,task?.acceptance,task?.paths,paths]);
+  const scope=JSON.stringify([normalizeRequirements(task).riskText,normalizeRequirements({title:task?.description}).riskText,task?.paths,paths]);
   if (d.some(x=>['security','data','release'].includes(x)) || critical.test(scope)) return 'critical';
   if (d.includes('integration') || (task?.acceptance||[]).some(c=>['integration','production-like','external'].includes(c.scope))) return 'high';
   if (!task || !Array.isArray(task.acceptance) || !task.acceptance.length || task.acceptance.length>2 || (task.paths||[]).length>3 || paths.length>3) return 'medium';
@@ -106,7 +107,7 @@ export function resourcePrompt(c) {
 // retains planning. A Direct candidate still needs proof on the staged tree.
 export function executionRoute(state, catalog) {
   const {goal,config} = state;
-  const text = goal.title;
+  const text = normalizeRequirements(goal).riskText;
   const rules = catalog.rules;
   const full = reason=>({mode:'Full',reason,roles:[
     ...(state.supervision?['discovery']:[]),state.parallel?'parallelPlanner':'planner','developer','reviewer',
@@ -131,8 +132,8 @@ export function executionRoute(state, catalog) {
   }
   const domains = classify(ui?['ui']:[],paths);
   const document = /\.(?:md|txt)$/i.test(paths[0]);
-  const task = {title:text,description:'Implement the owner goal within its stated scope.',kind:document?'docs':'fix',domains,goalCriteria:[],
-    acceptance:[{description:text,scope:'inspection'}]};
+  const task = {title:goal.title,description:'Implement the owner goal within its stated scope.',kind:document?'docs':'fix',domains,goalCriteria:[],
+    acceptance:[{description:goal.title,scope:'inspection'}]};
   if (['high','critical'].includes(taskLevel(task,domains,paths)) || /\b(?:storage|schema|infra|auth|security|payments?)\b/i.test(text))
     return full('Elevated project or task risk');
   const review = /\b(?:reviewer|independent review|code review|peer review|review required|mandatory review|require(?:d|s)? (?:a )?review|review all changes)\b|ревью|независимая проверка/i.test(text+'\n'+rules);

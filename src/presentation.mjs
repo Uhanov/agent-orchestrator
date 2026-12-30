@@ -73,7 +73,8 @@ export function snapshot(project, s, at = new Date().toISOString()) {
     usage:usageTotals(usage),...(s.status==='blocked'?{recovery:recoveryStatus(s)}:{}),
     reportedTokens:s.reportedTokens,unknownUsageCalls:s.unknownUsageCalls,budgetTokens:s.budgetTokens ?? s.reportedTokens,
     tokenLimit:s.config.limits.maxReportedTokens,remainingBudget:s.unknownUsageCalls?null:Math.max(0,s.config.limits.maxReportedTokens-(s.budgetTokens??s.reportedTokens)),retries:s.retryCount ?? null, branch:safeText(s.branch),base:s.base,candidate:s.expectedHead,
-    commits:[...new Set(s.completed.filter(c=>!c.noChanges).map(c=>c.commit))],
+    ...(s.execution?.noCommit ? {uncommitted:true} : {}),
+    commits:[...new Set(s.completed.filter(c=>!c.noChanges && c.commit).map(c=>c.commit))],
     files:s.presentationFiles?.map(safeText) ?? null,filesScope:s.status==='ready'?'final-diff':'last-recorded-candidate-paths',
     resourceAlerts:s.resources?.alerts.map(a=>({kind:safeText(a.kind),call:a.call})) ?? [],
     resourceStopped:!!s.resources?.stop,
@@ -111,6 +112,7 @@ export function renderSummary(s, markdown = true) {
   }
   if(s.incidents.length) lines.push('Findings: '+s.incidents.map(i=>text(i.kind)+' ('+(i.resolved?'resolved':'open')+')').join(', '));
   if(s.resourceAlerts.length) lines.push('Resource alerts: '+s.resourceAlerts.map(a=>text(a.kind)+' (#'+a.call+')').join(', '));
+  if(s.uncommitted) lines.push('No commit requested. Locate the candidate worktree with git worktree list.');
   if(s.ownerAction) lines.push('Unaccepted changes may remain in the candidate or worker worktrees.');
   if(s.recovery) lines.push(text(s.recovery.reason)+' · '+text(s.recovery.saved)+' retained. '+text(s.recovery.action));
   else if(s.ownerAction) lines.push('Owner action required. '+s.blocker+'. Inspect the private legacy report for the exact blocker.');

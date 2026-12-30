@@ -680,7 +680,7 @@ test('adaptive cart preserves owner restrictions, explicit models and exact edit
   assert.equal(state.agentUsage[0].model,'small');
   assert.equal(state.expectedHead,state.base);
   const denied=await cartRun('css',{rule:'No commits.'});
-  assert.equal(denied.state.status,'blocked');
+  assert.equal(denied.state.status,'ready',denied.state.question);
   assert.equal(denied.state.expectedHead,denied.state.base);
 });
 
@@ -824,4 +824,24 @@ test('checkpoint rechecks corrected task gate after final permitted implementati
   assert.equal(next.agentUsage.filter(c=>c.role==='developer').length,1);
   assert.equal(next.gateHistory[1].checks[0].passed,true);
   assert.equal(next.gateHistory[1].checks[0].reused,undefined);
+});
+
+test('Checkout pilot preserves owner limits and verified uncommitted edits',async()=>{
+  const goal="Replace \"<button>Checkout</button>\" with \"<button${items.length===0?' disabled':''}>Checkout</button>\" in cart.mjs. Empty carts must render a disabled Checkout button. Carts with items must render an enabled Checkout button. Change only cart.mjs, use no dependencies, and do not commit. Stop after implementation.";
+  const {state,events}=await cartRun('ui',{goal});
+  assert.equal(state.execution.mode,'Direct');
+  assert.equal(state.status,'ready',state.question);
+  assert.deepEqual(state.agentUsage.map(c=>c.role),['developer']);
+  assert.equal(await git(state.worktree,'rev-parse','HEAD'),state.base);
+  assert.equal(await git(state.worktree,'diff','--cached','--name-only'),'cart.mjs');
+  assert.deepEqual(events.at(-1).state.commits,[]);
+  assert.match(renderReport(state),/uncommitted/);
+  assert.ok(state.gateHistory.some(h=>h.checks.some(c=>c.passed && !c.reused)));
+  assert.ok(state.gateHistory.at(-1).checks[0].reused);
+  const {executionRoute}=await import('../src/resources.mjs');
+  const route=title=>executionRoute({...state,tasks:[],goal:{title,acceptance:[]}},{files:['cart.mjs'],rules:'',tests:[]}).mode;
+  for(const action of ['change architecture','modify the database','add dependencies']) {
+    assert.equal(route(goal+' Do not '+action+'. Do not run the full regression suite. Do not push.'),'Direct');
+    assert.equal(route(goal+' Do not push and '+action+'.'),'Full');
+  }
 });

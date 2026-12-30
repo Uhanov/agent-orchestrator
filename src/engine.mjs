@@ -1,3 +1,4 @@
+import { normalizeRequirements } from './contracts.mjs';
 import { affectedTests, focusedGates, discoverImpact, applyImpact, limitsFor, forbidden } from './impact.mjs';
 import { event, safeText } from './presentation.mjs';
 import { modelFor } from './providers.mjs';
@@ -467,7 +468,7 @@ function session(project, state, onEvent) {
   async function processTasks() {
     while (state.taskIndex < state.tasks.length) {
       const current = state.tasks[state.taskIndex];
-      if(state.parallel && !activeWave()) {
+      if(state.parallel && !state.execution.noCommit && !activeWave()) {
         const indices=chooseWave(state);
         if(indices.length) await prepareWave(indices);
       }
@@ -537,8 +538,7 @@ function session(project, state, onEvent) {
           await save();
           continue;
         }
-        if (paths.length) {
-          assert(!state.execution.noCommit,'Owner prohibited commits. Candidate changes retained for inspection.');
+        if (paths.length && !state.execution.noCommit) {
           state.inFlight = 'commit';
           await save();
           await git(state.worktree, 'commit', '-m', (COMMIT_KINDS.includes(current.kind) ? current.kind : 'chore') + ': ' + current.title.replace(/[\r\n]/g, ' ').slice(0, 100));
@@ -551,7 +551,7 @@ function session(project, state, onEvent) {
         if(state.resources) recordAdvisories(state.resources,state.taskIndex,tree,review);
         resolveIncidents(state.expectedHead,review);
         state.presentationFiles=[...new Set([...(state.presentationFiles || []),...paths])];
-        state.completed.push({ domains, tree, title: current.title, commit: state.expectedHead, evidence: review.evidence, noChanges: !paths.length });
+        state.completed.push({ domains, tree, title: current.title, commit: state.execution.noCommit ? null : state.expectedHead, evidence: review.evidence, noChanges: !paths.length });
         if(worker) {
           worker.status='accepted';worker.acceptedCommit=state.expectedHead;
           if(wave.workers.every(w=>w.status==='accepted')) {
@@ -571,7 +571,8 @@ function session(project, state, onEvent) {
     state.phase = 'final';
     await save();
     await assertBranch(state);
-    assert(await clean(state.worktree), 'Final gate requires a clean candidate.');
+    if (state.execution.noCommit) await assertSnapshot(state,state.completed.at(-1)?.tree);
+    else assert(await clean(state.worktree), 'Final gate requires a clean candidate.');
     const baseDiff = await changedPaths(state.worktree, state.base);
     state.presentationFiles=baseDiff;
     assert(!protectedChanges(baseDiff, state.config).length, 'Final branch contains protected changes.');
@@ -752,7 +753,7 @@ function session(project, state, onEvent) {
             delete route.task.paths;
           }
         }
-        route.noCommit=/\b(?:no commits?|without commit(?:ting)?|do not commit|don't commit|never commit)\b|без коммит|не коммит/i.test([state.goal.title,...state.goal.acceptance,catalog.rules].join('\n'));
+        route.noCommit=normalizeRequirements(state.goal,catalog.rules).noCommit;
         state.execution=route;
         if (route.task) state.tasks=[route.task];
       }
@@ -857,7 +858,7 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
       retryCount:0, presentationFiles:[], status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
-    state.verification={constraints:parseVerificationConstraints([goal.title,...goal.acceptance].join('\n')).constraints,decisions:[]};
+    state.verification={constraints:parseVerificationConstraints(normalizeRequirements(goal).source).constraints,decisions:[]};
     if(config.resources) state.resources=createResourceState(await listRuns(project),resourceConfig(config.resources));
     if (config.parallel) state.parallel={waves:[],activeWave:null,disabled:false};
     if (supervise) state.supervision = {limits:supervisionConfig(config.supervision),discoveryDone:false,findings:[],decisions:[],replans:0,pending:false};
@@ -905,7 +906,7 @@ export async function resumeRun(project, id, answer, {onEvent} = {}) {
   try {
     const state = await readJson(join(runDir(project, id), 'state.json'));
     assert(state.version === 2, 'Older run state cannot be resumed safely; start a new run from a validated commit.');
-    state.verification ??= {constraints:parseVerificationConstraints([state.goal.title,...state.goal.acceptance].join('\n')).constraints,decisions:[]};
+    state.verification ??= {constraints:parseVerificationConstraints(normalizeRequirements(state.goal).source).constraints,decisions:[]};
     assert(state.status !== 'ready', 'Run already accepted.');
     assert(!state.resources?.stop,state.resources?.stop);
     assert(typeof answer === 'string' && answer.trim(), 'Resume requires explicit owner guidance using --answer.');

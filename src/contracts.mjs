@@ -24,3 +24,18 @@ export function normalizeTasks(goal, tasks) {
     return {...task, goalCriteria: []};
   });
 }
+
+// Keep owner wording for prompts and evidence. Remove only bounded negative
+// clauses from risk assessment, never the following affirmative instruction.
+export function normalizeRequirements(goal, rules = '') {
+  const criteria = (goal?.acceptance || []).map(c=>c.description ?? c);
+  const title = goal?.title || '';
+  const source = [title,...criteria].join('\n');
+  const prohibited = [];
+  const riskText = source.replace(/(?:,?\s*\band\s+)?\b(?:use no|no|do not|don't|never|avoid|without|skip)\s+(?:(?:add|adding|use|using|change|changing|modify|modifying|touch|run|running|execute|install|introduce)\s+)?(?:(?:the|any|new|external|project|full|regression|test)\s+)*(?:dependencies|dependency|architecture|database|regression suite|regression|suite|tests?|build|commits?|committing|push|pushing)\b(?=\s*(?:$|[.,;!?\n]|and\b|but\b))/gi, clause=>{
+    prohibited.push(clause.replace(/^,?\s*and\s+/i,''));
+    return '';
+  }).trim();
+  const noCommit = /\b(?:no commits?|without commit(?:ting)?|do not commit|don't commit|never commit|avoid committing|skip commits?)\b|без коммит|не коммит/i.test(source+'\n'+rules);
+  return {source,criteria,prohibited,riskText,noCommit};
+}

@@ -1,3 +1,4 @@
+import { normalizeRequirements } from './contracts.mjs';
 import { taskLevel } from './resources.mjs';
 
 export const VERIFICATION_PROFILES = ['targeted', 'standard', 'full'];
@@ -10,11 +11,6 @@ export function verificationConfig(value) {
     throw new Error('Invalid verification config');
   }
   return value;
-}
-
-function normalizedGoalText(goal) {
-  const acceptance = Array.isArray(goal?.acceptance) ? goal.acceptance.map(item => typeof item === 'string' ? item : item?.description || '').join('\n') : '';
-  return [goal?.title, acceptance].filter(Boolean).join('\n');
 }
 
 export function parseVerificationConstraints(text = '') {
@@ -46,7 +42,8 @@ function profileForRisk(level) {
 export function selectVerificationProfile(config, { goal, tasks = [], paths = [], domains = [], rules = '' } = {}) {
   const mode = config?.verification?.mode === 'targeted-only' ? 'targeted' : config?.verification?.mode;
   const adaptive = mode !== undefined;
-  const parsed = parseVerificationConstraints(normalizedGoalText(goal));
+  const requirements = normalizeRequirements(goal);
+  const parsed = parseVerificationConstraints(requirements.source);
   const project = parseVerificationConstraints(rules);
   const authorized = mode === 'full' || parsed.fullRequested;
   const targeted = mode === 'targeted' || parsed.targetedOnly || project.targetedOnly;
@@ -55,7 +52,7 @@ export function selectVerificationProfile(config, { goal, tasks = [], paths = []
   if (adaptive && !authorized) reasons.push('Full regression requires explicit owner authorization.');
   const goalCandidate = {
     title: goal?.title || '',
-    description: normalizedGoalText(goal),
+    description: requirements.riskText,
     acceptance: (goal?.acceptance || []).map(item => typeof item === 'string' ? { description: item, scope: 'inspection' } : item),
     domains
   };

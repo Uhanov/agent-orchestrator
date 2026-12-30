@@ -2,6 +2,7 @@ export function renderReport(s) {
   const oneLine = value => String(value ?? '').replace(/[\r\n]+/g,' ').slice(0,2000);
   const evidenceLine = e => typeof e === 'string' ? oneLine(e) : oneLine(e.id+' ['+e.scope+'/'+e.status+'] '+e.details+' (gates: '+e.checkIds.join(', ')+')');
   const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, ''];
+  if (s.execution?.noCommit) lines.push('- No commit requested. Candidate worktree: '+oneLine(s.worktree));
   if (s.execution) lines.push('- Execution: '+oneLine(s.execution.mode)+' — '+oneLine(s.execution.reason),
     '- Skills selected: '+s.execution.selectedSkills.join(', '));
   for (const recovery of s.recoveries || []) lines.push('- Resume after call '+recovery.call+' — '+oneLine(recovery.reason));
@@ -14,7 +15,7 @@ export function renderReport(s) {
   }
   lines.push('', '## Accepted tasks');
   for (const task of s.completed) {
-    lines.push(`- ${oneLine(task.title)} — ${task.commit.slice(0,8)}`);
+    lines.push(`- ${oneLine(task.title)} — ${task.commit?.slice(0,8) ?? 'uncommitted'}`);
     for (const evidence of task.evidence) lines.push(`  - Evidence: ${evidenceLine(evidence)}`);
   }
   if (!s.completed.length) lines.push('- None.');

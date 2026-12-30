@@ -1,5 +1,13 @@
 import { realpath, readFile, writeFile } from 'node:fs/promises';
 const args = process.argv.slice(2);
+if (args.at(-1)==='--help') {
+  console.log(args.includes('exec')?'--sandbox MODE\n--cd DIR\n--model ID':'--ask-for-approval POLICY');
+  process.exit(0);
+}
+if (args.at(-1)==='--version') {
+  console.log('fake-codex');
+  process.exit(0);
+}
 const schema = JSON.parse(await readFile(args[args.indexOf('--output-schema') + 1], 'utf8'));
 const path = args[args.indexOf('--output-last-message') + 1];
 const prompt = args.at(-1);
@@ -58,7 +66,7 @@ if (props.findings && !props.verdict) {
 } else if (scenario.startsWith('route-') && props.summary) {
   const edit=async(file,from,to)=>writeFile(file,(await readFile(file,'utf8')).replace(from,to));
   if (scenario==='route-css') await edit('cart.css','padding: 12px','padding: 16px');
-  if (scenario==='route-ui') await edit('cart.mjs','<button>','<button${items.length ? "" : " disabled"}>');
+  if (scenario==='route-ui') await edit('cart.mjs','<button>','<button${items.length===0?\' disabled\':\'\'}>');
   if (scenario==='route-logic') await edit('prices.mjs','sum + item.cents','sum + item.cents * (item.quantity ?? 1)');
   if (scenario==='route-modules') {
     await edit('prices.mjs','export function subtotal','export const totalWithShipping=(items,shippingCents=0)=>subtotal(items)+shippingCents;\nexport function subtotal');

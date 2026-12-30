@@ -1,3 +1,4 @@
+import { normalizeRequirements } from './contracts.mjs';
 import { readFile, lstat, realpath } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -163,7 +164,7 @@ export function focusedGates(catalog, tests) {
 }
 
 export function limitsFor(goal, rules) {
-  const text = [rules,goal.title,...(goal.acceptance || []).map(c=>c.description || c)].join('\n');
+  const text = [rules,normalizeRequirements(goal).source].join('\n');
   const deny = text.match(/(?:\b(?:no|never|avoid|skip|without|do not|don't)\b|не запуска[йт]|без)[^.;\n]*/gi) || [];
   return {
     browser: deny.some(s=>/browser|playwright|cypress|браузер/i.test(s) && !/full playwright/i.test(s)),

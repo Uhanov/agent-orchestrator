@@ -164,7 +164,7 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 ## Optional Agent Skills integration
 Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-skills registry. Keep both projects independent. Provider-specific usage confirmation, real-world relevance and revision pinning remain subject to field validation.
 
-### 6. Real-World Acceptance — baseline passed, Direct blocked by routing
+### 6. Real-World Acceptance — Direct passed Checkout, duplicate gate remains
 
 - Full local acceptance passed once: `npm test` 149/149 and `npm run check`.
 - The two cart copies used for the December 30 pilot were clean and identical at `b282005c25752989295daa56b63ee8d6483d923f`.
@@ -183,3 +183,22 @@ Run `20261230083745-bc18d876` reused the baseline and original task. The isolate
 The router matched “dependencies” in “use no dependencies” and selected Full. The wrapper rejected the Planner invocation with exit 70 before starting a model turn. The run counted one failed adapter attempt with unknown usage. No coding agent ran, no skill was selected, no files changed in the candidate and no verification ran. Wall time of 0.51 s measures rejection only. No retries or post-launch interventions occurred.
 
 Direct was unreachable under the original wording. The separate no-commit instruction also prevents the current commit step from reaching ready if implementation succeeds. That step was not exercised. Quality, latency and token overhead remain unmeasured.
+
+#### December 30 — Real Direct result after normalization and no-commit support
+
+Run `20261230084114-d4f50d43` used the unchanged Checkout task and the same isolated launch configuration as the rejected attempt. The router selected Direct automatically. One Developer using gpt-6-luna low completed without retries, Planner, Reviewer or human intervention after dispatch. No skills were selected or reported used. The staged cart.mjs matched the baseline byte for byte. HEAD stayed at 9f87927. No dependencies changed.
+
+| Measurement | Saved baseline | Direct |
+| --- | ---: | ---: |
+| Input including cache | 52,568 | 56,795 |
+| Cached input | 44,433 | 42,223 |
+| Uncached input | 8,135 | 14,572 |
+| Output | 383 | 450 |
+| Total | 52,951 | 57,245 |
+| Wall seconds | 14.12 | 19.52 |
+| Coding agent invocations | 1 | 1 |
+| UI acceptance | PASS once | PASS twice |
+
+Total increased by 4,294 (+8.1%), below 58,246 and within the separate 60,000 budget. Uncached input rose by 6,437. The Direct prompt measured 4,726 bytes before adapter framing versus a 314-byte task file. The adapter took 18.148 s, leaving about 1.37 s outside it. Baseline timing excludes its independent check. Cache variation and model behavior prevent attributing the entire difference to orchestration.
+
+The configured stage-both cart-ui-acceptance gate had no cache opt-in. Receipts 1 and 2 show identical commands on tree c09d9ede. The no-repeat criterion remains unmet even though dynamic gate reuse passed locally. This single pair establishes functional success for Checkout only. Standard and Full remain unverified in live use.

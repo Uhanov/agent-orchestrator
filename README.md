@@ -1,6 +1,8 @@
 # Agent Orchestrator
 
-**Architecture stabilization is in progress.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. Routing and optional skill selection run locally before model dispatch. The live Checkout baseline passed but consumed 52,951 tokens against the 20,000 pair budget. The separately authorized Direct attempt routed to Full because the task prohibited dependencies. A developer-only launch guard stopped Planner before Codex started. Direct acceptance and overhead remain unmeasured.
+**Architecture stabilization is in progress.** See the [staged roadmap](docs/ROADMAP.md) and [isolated comparison protocol](test/fixtures/reliability/README.md). Text goals can contain lists without supplying a separate criterion ledger. The orchestrator preserves the text and validates explicit owner criteria when present. Routing and optional skill selection run locally before model dispatch. The live Checkout pilot completed with one Direct developer and the same output as the baseline (+8.1% total tokens). The configured gate ran twice, so the no-repeat criterion remains open. See the roadmap for measurements.
+
+For a goal such as `do not commit`, successful verification leaves the reviewed changes staged in the candidate worktree. Locate it with `git worktree list` using the reported branch, then inspect `git diff --cached` there. The branch HEAD alone does not contain these edits. Explicit negative clauses such as `use no dependencies` remain in the agent instructions while routing evaluates the requested changes.
 
 
 **Describe an outcome. Let agents manage the development loop. Retain control of the result.**
