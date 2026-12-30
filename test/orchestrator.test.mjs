@@ -9,13 +9,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, execute, passed } from '../src/process.mjs';
-import { initProject, openProject, readJson, validateConfig, DEFAULT_CONFIG, selectGoal, listRuns } from '../src/project.mjs';
+import { runDir, initProject, openProject, readJson, validateConfig, DEFAULT_CONFIG, selectGoal, listRuns } from '../src/project.mjs';
 import { startRun, resumeRun, protectedChanges } from '../src/engine.mjs';
 import { usageFor, validateResponse } from '../src/roles.mjs';
 import { renderReport } from '../src/report.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
 const root = await mkdtemp(join(tmpdir(), 'autodev-test-'));
+// Isolate fixture repositories from signing, hooks and user-level Git defaults.
+process.env.GIT_CONFIG_GLOBAL=process.platform==='win32'?'NUL':'/dev/null';
+process.env.GIT_CONFIG_NOSYSTEM='1';
 process.env.AUTODEV_WORKTREE_ROOT = join(root, 'worktrees');
 const check = [process.execPath, '-e', "if(require('fs').readFileSync('feature.txt','utf8')!=='ok')process.exit(1)"];
 async function setup(scenario, mutate = c => c, prepare) {
@@ -783,13 +786,35 @@ test('checkpoint stops repeated guidance and refuses another call at the weighte
 test('checkpoint keeps approved review and commands when owner forbids commit',async()=>{
   const p=await setup('happy');
   const first=await startRun(p,'Fix feature. No commits.');
-  assert.equal(first.status,'blocked');
-  assert.equal(first.pending.review.verdict,'pass');
-  const next=await resumeRun(p,first.id,'check status');
-  assert.match(next.question,/prohibited commits/);
-  assert.equal(next.agentCalls,first.agentCalls);
-  assert.equal(next.commandCount,first.commandCount);
-  assert.equal(next.expectedHead,first.base);
+  // The final checkpoint replaces pending review with accepted evidence.
+  assert.equal(first.status,'ready',first.question);
+  const file=join(runDir(p,first.id),'state.json');
+  const saved=await readJson(file);
+  assert.equal(saved.status,'ready');
+  assert.equal(saved.execution.noCommit,true);
+  assert.equal(saved.pending,undefined);
+  assert.equal(saved.completed.length,1);
+  const [task]=saved.completed;
+  assert.equal(task.commit,null);
+  assert.equal(task.noChanges,false);
+  assert.equal(task.evidence.length,1);
+  assert.equal(task.evidence[0].status,'verified');
+  assert.deepEqual(saved.finalEvidence,task.evidence);
+  assert.deepEqual(saved.agentUsage.filter(c=>c.role==='reviewer').map(c=>c.verdict),['pass','pass']);
+  assert.deepEqual(saved.gateHistory.map(h=>h.stage),['task','final']);
+  assert.equal(saved.commandCount,2);
+  for(const receipt of saved.gateHistory) {
+    assert.equal(receipt.tree,task.tree);
+    assert.deepEqual(receipt.checks.map(c=>[c.argv,c.passed]),[[check,true]]);
+  }
+  assert.equal(saved.expectedHead,first.base);
+  assert.equal(await git(saved.worktree,'rev-parse','HEAD'),first.base);
+  assert.equal(await git(saved.worktree,'write-tree'),task.tree);
+  assert.equal(await git(saved.worktree,'status','--porcelain'),'M  feature.txt');
+  assert.equal(await git(saved.worktree,'show',':feature.txt'),'ok');
+  assert.equal(await git(p.root,'status','--porcelain'),'');
+  await assert.rejects(resumeRun(p,first.id,'check status'),/already accepted/);
+  assert.deepEqual(await readJson(file),saved);
 });
 
 test('checkpoint distinguishes a missing executable from an ambiguous operation',async()=>{

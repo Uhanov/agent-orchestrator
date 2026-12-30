@@ -1,7 +1,9 @@
 import { realpath, readFile, writeFile } from 'node:fs/promises';
 const args = process.argv.slice(2);
 if (args.at(-1)==='--help') {
-  console.log(args.includes('exec')?'--sandbox MODE\n--cd DIR\n--model ID':'--ask-for-approval POLICY');
+  if (args[0]==='global-options') {
+    console.log(args.includes('exec')?'Usage: codex exec':'-a, --ask-for-approval POLICY\n-s, --sandbox MODE\n-C, --cd DIR\n-m, --model ID');
+  } else console.log(args.includes('exec')?'--sandbox MODE\n--cd DIR\n--model ID':'--ask-for-approval POLICY');
   process.exit(0);
 }
 if (args.at(-1)==='--version') {
