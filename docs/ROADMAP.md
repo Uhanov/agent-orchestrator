@@ -164,12 +164,14 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 ## Optional Agent Skills integration
 Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-skills registry. Keep both projects independent. Provider-specific usage confirmation, real-world relevance and revision pinning remain subject to field validation.
 
-### 6. Real-World Acceptance — pilot halted before provider dispatch
+### 6. Real-World Acceptance — baseline passed, comparison blocked by budget
 
 - Full local acceptance passed once: `npm test` 149/149 and `npm run check`.
-- Prepared two isolated cart fixture copies with identical base commit `64e4174e83d537c166d60662e369eea5d7bfd190`.
-- Help inspection confirmed `--ask-for-approval` is global and must precede `exec`; `--sandbox`, `--cd`, and `--model` are available on `exec`. `--effort` is absent from top-level help. The prepared copies use the installed profile (`gpt-6-luna`, low) without passing unsupported effort placement.
+- The two cart copies used for the December 30 pilot were clean and identical at `b282005c25752989295daa56b63ee8d6483d923f`.
+- Help inspection confirmed `--ask-for-approval` is global and must precede `exec`; `--sandbox`, `--cd`, and `--model` are available on `exec`. `--effort` is absent from top-level help. The December 30 run pinned `--model gpt-6-luna --effort low` after `exec` because the default profile changed.
 - Codex argument compatibility now derives supported flag locations from installed help output, caches those capabilities during a process, and blocks before model dispatch when required controls are unavailable. A focused regression test passed 2/2.
 - The corrected direct command was accepted by argument parsing but stopped before provider dispatch because the execution environment denied access to `/Users/slava/.codex/memories_1.sqlite` (`Operation not permitted`). No model request or usage was recorded. The Orchestrator arm did not run.
-- Stop the pilot here as requested. Resolve local Codex state access and obtain fresh authorization before another attempt.
+- 2026-12-30 — An approved host CLI launch with workspace-write, approval never and subagents disabled succeeded. One Codex invocation (one completed turn, internal request count unknown) took 14.12 s excluding verification. No manual intervention after dispatch, no retry. Skill selection and use were not confirmed.
+- The Checkout task file was 314 UTF-8 bytes. Cumulative provider input was 52,568 tokens including 44,433 cached. Output was 383. The 52,951 total exceeded the pair budget by 32,951. Usage arrived at turn completion, so the pre-call check could not enforce a hard ceiling.
+- Only cart.mjs changed, HEAD stayed fixed and the independent UI gate passed once for empty and populated carts. Orchestrator Direct was skipped before dispatch. No paired overhead or 10% assessment is available.
 - Direct Mode, Standard, Full and whole-system real-world readiness remain unproven.
