@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {readdir,readFile,stat,mkdir,realpath} from 'node:fs/promises';
+import {readdir,readFile,stat,mkdir,realpath,open} from 'node:fs/promises';
 import {basename,join,resolve,sep} from 'node:path';
 import {homedir} from 'node:os';
 import * as zlib from 'node:zlib';
@@ -59,12 +59,19 @@ function addUsage(a,u,cumulative,key) {
   const next={input:d.inputTokens,cached:d.cachedInputTokens??null,output:d.outputTokens,total:usage.tokens};
   if (cumulative) {
     if (a.last && (a.last.input>next.input || a.last.output>next.output)) a.invalid=true;
+    if(a.last && valid(a.last.cached) && valid(next.cached) && next.cached<a.last.cached) a.invalid=true;
     if(a.last && a.last.total===next.total) return;
+    if(a.delta && (next.input<(a.last?.input??0)+a.delta.input || next.output<(a.last?.output??0)+a.delta.output)) a.invalid=true;
     a.last=next;
     a.delta=null;
   } else {
-    if (a.seen[key]) return;
-    a.seen[key]=true;
+    if (!key) {a.invalid=true;return;}
+    const signature=hash(JSON.stringify(next));
+    if (a.seen[key]) {
+      if(a.seen[key]!==signature) a.invalid=true;
+      return;
+    }
+    a.seen[key]=signature;
     a.delta=a.delta?Object.fromEntries(Object.keys(next).map(k=>[k,sum([a.delta[k],next[k]])])):next;
   }
 }
@@ -88,7 +95,10 @@ function consume(a,e,root) {
     const info=p.info;
     if(info?.total_token_usage || info?.last_token_usage) a.awaiting=false;
     if(info?.total_token_usage) addUsage(a,info.total_token_usage,true,key);
-    else if(info?.last_token_usage) addUsage(a,info.last_token_usage,false,key);
+    else if(info?.last_token_usage) {
+      const identity=e.id??p.event_id??e.ordinal;
+      addUsage(a,info.last_token_usage,false,identity==null?null:hash('increment:'+identity));
+    }
   }
   if(!['task_started','user_message','task_complete','turn_aborted'].includes(p.type)) return;
   const eventKey=p.turn_id && p.type!=='user_message'?hash(p.type+p.turn_id):key;
@@ -98,7 +108,7 @@ function consume(a,e,root) {
   else if(p.type==='task_started') {
     a.started++;
     a.awaiting=true;
-    a.active={turn:id(p.turn_id),before:a.last,start:date(e.timestamp)};
+    a.active={turn:id(p.turn_id),before:a.delta?null:a.last,start:date(e.timestamp)};
   }
   else {
     // A reference identifies a possible handoff, never approval. Only keep
@@ -119,13 +129,26 @@ function consume(a,e,root) {
 }
 export const codexHistory={
   name:'codex',
-  async read(file,root,previous,size) {
+  async read(file,root,previous,size,onRead) {
     const compressed=file.endsWith('.zst');
+    // Verify a small overlap before resuming: a log can be truncated and
+    // rewritten in place between notifications while keeping the same inode.
+    if(!compressed && previous?.offset && !previous.skip) {
+      const length=Math.min(128,previous.offset);
+      const handle=await open(file,'r');
+      try {
+        const bytes=Buffer.alloc(length);
+        const {bytesRead}=await handle.read(bytes,0,length,previous.offset-length);
+        onRead?.(bytesRead);
+        if(bytesRead!==length || hash(bytes)!==previous.boundary) previous=null;
+      } finally {await handle.close();}
+    }
     const a=previous && !compressed?structuredClone(previous):
       {models:[],efforts:[],messages:0,started:0,ended:0,duration:0,seen:{},offset:0};
     if(a.skip||!size||a.offset===size) return a;
     if(compressed&&!zlib.createZstdDecompress) throw Error('Zstandard unavailable');
     const raw=createReadStream(file,{start:a.offset,end:size-1,highWaterMark:256*1024});
+    if(onRead) raw.on('data',chunk=>onRead(chunk.length));
     const stream=compressed?raw.pipe(zlib.createZstdDecompress()):raw;
     if(compressed) raw.on('error',err=>stream.destroy(err));
     try {
@@ -158,6 +181,16 @@ export const codexHistory={
         }
       }
       a.tail=length>0;
+      if(!compressed && a.offset && !a.skip) {
+        const length=Math.min(128,a.offset);
+        const handle=await open(file,'r');
+        try {
+          const bytes=Buffer.alloc(length);
+          const {bytesRead}=await handle.read(bytes,0,length,a.offset-length);
+          onRead?.(bytesRead);
+          a.boundary=bytesRead===length?hash(bytes):null;
+        } finally {await handle.close();}
+      }
     } finally {stream.destroy();raw.destroy();}
     return a;
   },
@@ -185,7 +218,7 @@ export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),
   adapter=codexHistory}={}) {
   root=await realpath(root);
   const project=id(basename(root))||hash(root).slice(0,12);
-  const path=join(cache,hash(JSON.stringify([4,root,home,adapter.name]))+'.json');
+  const path=join(cache,hash(JSON.stringify([5,root,home,adapter.name]))+'.json');
   let old={};
   try {old=JSON.parse(await readFile(path,'utf8'));} catch {}
   const entries={},records=new Map(),diagnostics={unreadable:0,duplicates:0,processed:0,cached:0};
@@ -254,20 +287,29 @@ function summary(rows) {
 export function analyze(records,{labels={},period,compare=false,now=Date.now()}={}) {
   if(period && !/^[1-9]\d{0,4}d$/.test(period)) throw Error('Expected --period 30d');
   const groups=new Map();
-  for(const r of records) {
+  const parents=new Map();
+  const distinct=new Map(records.map(r=>[JSON.stringify([r.project,r.source,r.session]),r]));
+  for(const parent of distinct.values()) {
+    for(const ref of parent.references||[]) {
+      const key=JSON.stringify([parent.project,ref.run]);
+      if(!parents.has(key)) parents.set(key,[]);
+      parents.get(key).push({...ref,session:parent.session});
+    }
+  }
+  for(const r of distinct.values()) {
     const label=labels[r.source+':'+r.session]||{};
     const task=id(label.task)||r.task;
     const completion=label.completion;
-    const session=completion && r.source==='orchestrator' && records.find(other=>
-      other.project===r.project && other.source==='codex' && other.session===completion.session);
-    const ref=session?.references?.find(x=>x.run===r.session && x.turn===completion.turn);
+    const links=r.source==='orchestrator'?parents.get(JSON.stringify([r.project,r.session]))||[]:[];
+    const ref=links.find(x=>x.session===completion?.session && x.turn===completion?.turn);
     // The parent turn may enclose the entire run. Its totals already occur
     // in the Codex session, so never add them to the session aggregate again.
-    const external=ref?{...ref,session:session.session,commit:id(completion.commit),
+    const coverage=['inclusive','exclusive'].includes(completion?.coverage)?completion.coverage:'unknown';
+    const external=ref?{...ref,coverage,commit:id(completion.commit),
       checks:['passed','failed'].includes(completion.checks)?completion.checks:null}:null;
     const key=JSON.stringify([r.project,task||r.session,task?null:r.source]);
     if(!groups.has(key)) groups.set(key,[]);
-    groups.get(key).push({...r,task,external,followups:valid(label.followups)?label.followups:r.followups,pair:r.pair||id(label.pair),complexity:['low','medium','high','critical'].includes(label.complexity)?label.complexity:r.complexity,
+    groups.get(key).push({...r,task,external,links,followups:valid(label.followups)?label.followups:r.followups,pair:r.pair||id(label.pair),complexity:['low','medium','high','critical'].includes(label.complexity)?label.complexity:r.complexity,
       accepted:typeof label.accepted==='boolean'?label.accepted:r.accepted,
       firstPass:typeof label.firstPass==='boolean'?label.firstPass:r.firstPass,
       status:['ready','failed','blocked'].includes(label.status)?label.status:r.status});
@@ -282,11 +324,19 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
     for(const k of fields) t[k]=sum(list.map(r=>r[k]));
     t.knownTokens=sum(list.map(r=>r.knownTokens??r.total).filter(valid));
     t.receipts=list.flatMap(r=>r.receipts||[]);
+    // A reference alone signals possible overlap, not completion. Preserve
+    // child receipts but exclude them from aggregate token arithmetic.
+    const linked=list.filter(r=>r.links.length);
+    if(linked.length) {
+      t.parentReferences=linked.flatMap(r=>r.links);
+      t.runTotal=t.total;
+      t.total=t.input=t.cached=t.output=null;
+      t.partial=true;
+    }
     if(t.external) {
       t.manualContinuations=1;
       t.runDurationMs=t.durationMs;
       t.runCalls=t.calls;
-      t.runTotal=t.total;
       // Keep aggregate calls attributed to the original source. The enclosing
       // Codex turn is already counted once in its own session.
       t.lifecycleCalls=sum([t.calls,1]);
@@ -295,10 +345,12 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
         ?Math.max(Date.parse(t.external.end),Date.parse(t.start)+t.durationMs)-Math.min(Date.parse(t.start),Date.parse(t.external.start)):null;
       t.runStatus=last.status;
       t.status='completed-externally';
-      t.knownLifecycleTokens=sum([t.knownTokens,t.external.total]);
+      // Only a confirmed meter relationship can establish a combined cost.
+      t.knownLifecycleTokens=list.length!==1?null:t.external.coverage==='inclusive' && t.external.total>=t.knownTokens?t.external.total:
+        t.external.coverage==='exclusive'?sum([t.runTotal,t.external.total]):null;
+      if(t.external.coverage==='exclusive' && t.links.length===1 && list.length===1)
+        t.total=t.runTotal; // The session aggregate already carries the parent.
       t.partial=true;
-      t.total=null;
-      t.input=t.cached=t.output=null;
     }
     for(const k of ['mode','model','effort','source','complexity']) t[k]=single([...new Set(list.map(r=>r[k]))]);
     for(const k of ['selected','used']) t[k]=list.every(r=>r[k]!=null)?unique(list.flatMap(r=>r[k])):null;
@@ -347,7 +399,7 @@ export function printStats(result) {
   ].join(' · '));
   for(const p of result.pairs) lines.push('Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical);
   for(const t of result.tasks.filter(t=>t.external))
-    lines.push(t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · known lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');
+    lines.push(t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · meter coverage '+t.external.coverage+' · lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');
   if(!result.tasks.length) lines.push('No matching records');
   if(result.tasks.some(r=>!r.task)) lines.push('Unlinked runs/sessions are observations, not confirmed tasks.');
   if(result.diagnostics) lines.push('History files '+result.diagnostics.historyFiles+' · unreadable '+result.diagnostics.unreadable+

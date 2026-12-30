@@ -2,17 +2,17 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
-## Proposed migration · awaiting approval
+## Approved migration · stage 1
 
-The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. It does not change shipped behavior. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
+The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. Stages 2–5 remain deferred. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
 
 Checkout showed equivalent output with higher total tokens and latency in a single Direct comparison. The field-layout incident showed overlapping diagnosis and a timeout after real tool activity. Neither establishes a general effect size. Optimize the entire accepted lifecycle, including repairs and failed attempts. A complex task can remain entirely native.
 
 ### 1. Minimal Native Execution and measurement
 
-- Start in the existing coding chat. Reuse its session, request, context, model, tools and dialogue. With no attachment interface, leave execution with the host and use passive observation when available. Describe that limitation. Do not start a child model, planner, reviewer, worktree, installation or recap merely to observe.
-- Reuse the bootstrap guide, workspace checks, analytics reader and presentation. Discover just the local signals needed for this path. Activate Guardian observation automatically, even if only after completion. Current mandatory managed policies still require a compatible executor. Preserve explicit managed CLI behavior as rollback.
-- First exit gate: offline replay with and without telemetry shows zero additional agent calls, zero injected prompt bytes for passive observation, no duplicate checks or writes, and no fabricated acceptance. Measure local CPU, wall time, bytes read/written and startup overhead separately. Publish unsupported signals as unknown. Validate the accounting case below before using comparisons.
+**Validated locally for passive Codex observation.** [Observe](../README.md#observe-the-existing-chat) reused the analytics reader and received two changes from an open chat with a matching thread ID on macOS. File notifications worked when recursive watching was unavailable. The host retained execution and context. Active attachment, cancellation, Guardian and other clients remain unverified. Managed execution remains explicit.
+
+Local fixtures measured zero additional agent calls, prompt bytes, checks and worktrees. One cold observation read 11,993,248 bytes in 47 logical reads, took 20.54 ms wall and 25.49 ms CPU. Two updates read another 8,057 bytes in nine reads and took 4.58 and 1.30 ms wall, 4.73 and 1.53 ms CPU. Peak process RSS was 54.44 MiB. One cache read attempt and three replacements wrote 21,372 logical bytes, retaining 7,124 bytes. Timings exclude Node startup, module loading and notification batching. These are local samples, not physical disk counts or estimates of model savings.
 
 ### 2. Shared capability discovery
 
@@ -42,7 +42,7 @@ Checkout showed equivalent output with higher total tokens and latency in a sing
 
 The December 30 parent turn contained 135 cumulative snapshots, including two unchanged totals and no decreases. The last total before the turn was 1,326,526,996 and the closing total was 1,347,192,826. The difference is **20,665,830**: 20,545,337 input (20,228,693 cached, 316,644 uncached) plus 120,493 output. This is the whole parent turn, including coordination before and after the nested run. It is not the cost of the manual continuation alone.
 
-The nested Planner reported 287,351 tokens. Developer usage was unknown. The current analytics field `knownLifecycleTokens` adds parent and known nested usage and would show 20,953,181. Coverage of the child by the parent meter is unproven. Do **not** use that sum as a verified total, a lower bound or an overhead estimate. Task total, attributable overhead and cost per accepted result remain **unknown**. A linked completion and passing checks are not user acceptance.
+The nested Planner reported 287,351 tokens. Developer usage was unknown. Replay of run `20261230092404-61cadcfd` retains the blocked attempt and external completion separately. `knownLifecycleTokens` now returns null instead of 20,953,181. Coverage of the child by the parent meter is unproven. Do **not** use that sum as a verified total, a lower bound or an overhead estimate. Task total, attributable overhead and cost per accepted result remain **unknown**. A linked completion and passing checks are not user acceptance.
 
 Required accounting contract for stage 1:
 

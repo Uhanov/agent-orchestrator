@@ -2,9 +2,9 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
-The proposed default is to keep the current coding agent working in its existing conversation. Protect the owner's scope, measure the full cost of an accepted outcome and add help only for a demonstrated need. Task difficulty alone never justifies another model call.
+The Native First approach keeps the current coding agent working in its existing conversation. Protect the owner's scope, measure the full cost of an accepted outcome and add help only for a demonstrated need. Task difficulty alone never justifies another model call.
 
-**What ships today.** The dependency-free Node CLI runs a managed workflow. Even Direct starts a separate provider invocation. Existing `run`, `resume`, verification and Git policies still apply. `stats` can observe supported history after the fact. The [target architecture](#target-architecture) and [migration gates](docs/ROADMAP.md) are proposals pending approval. No native session attachment or live Guardian control is implied.
+**What ships today.** The dependency-free Node CLI observes local Codex events while your existing chat continues working. Managed `run` and `resume` retain their verification and Git policies. Even managed Direct starts a separate provider invocation. See the [migration gates](docs/ROADMAP.md) for future controls.
 
 Checkout Direct matched the saved baseline output with 8.11% more tokens. The duplicate gate was fixed locally. Standard and Full still lack live acceptance. The [comparison protocol](test/fixtures/reliability/README.md) is not evidence of savings.
 
@@ -13,7 +13,21 @@ For a goal such as `do not commit`, successful verification leaves the reviewed 
 
 ## Quick start
 
-To keep work in the current conversation, follow [Staying in the current chat](docs/AI_BOOTSTRAP.md#staying-in-the-current-chat). Existing local stats can read available history without launching another agent. The setup below is for an explicitly managed run.
+### Observe the existing chat
+
+With Node.js 22+ and readable local Codex history, start once in a terminal in your project and leave it running.
+
+```sh
+node /path/to/agent-orchestrator/src/cli.mjs observe --project .
+```
+
+Continue working as usual. No setup in the target project, extra prompts, provider calls, tests or worktrees. Ctrl+C stops observation. Use `--once` for one snapshot or `--format jsonl` for counters. The companion process reads local JSONL under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). It inventories names at startup, prefers `CODEX_THREAD_ID`, otherwise looks for the most recently modified matching workspace. Only `threadMatch: true` confirms the inherited chat identity. Session totals can span unrelated tasks. Use `stats` for retrospective analysis.
+
+Directory notifications follow new sessions. If only file notifications work, `scope: session` follows that file and switching chats requires reconnecting. Updates read appended events with a short boundary check. There is no polling or automatic restart. Missing notifications can delay or prevent updates. Missing telemetry stays unknown. The observer saves counters and cursors outside the project under `~/.cache/agent-orchestrator/observe-v1` or uses memory when storage is unavailable. It never writes to the conversation. Local history provides no live cancellation, enforcement or user acceptance signal.
+
+### Explicit managed execution
+
+See [Staying in the current chat](docs/AI_BOOTSTRAP.md#staying-in-the-current-chat) before choosing managed setup.
 
 Requirements: Node.js 22+, Git, and an authenticated Codex CLI or a trusted coding provider implementing the [JSON CLI contract](#provider-adapter-contract).
 
@@ -578,4 +592,4 @@ If a Codex turn finished a blocked run, use this entry in the local stats labels
 }
 ```
 
-The final message must reference exactly one matching run ID. Stats retains the blocked run, per-role receipts and the external outcome separately. External checks are owner-supplied metadata, not internal gate receipts or user acceptance. The external token delta covers the entire enclosing turn, including coordination. It requires valid cumulative snapshots before and during that turn. Its tokens and duration must not be added again to the full Codex session. Missing role usage leaves total cost unknown. The current `knownLifecycleTokens` field assumes disjoint usage. If parent coverage is unknown, discard this sum even as a lower bound. Report the two meters separately and mark the lifecycle total unknown. See the [nested-turn accounting case](docs/ROADMAP.md#nested-turn-accounting). No raw messages are cached.
+The final message must reference exactly one matching run ID. Stats retains the blocked run, per-role receipts and the external outcome separately. External checks are owner-supplied metadata, not internal gate receipts or user acceptance. The external token delta covers the entire enclosing turn, including coordination. It requires valid cumulative snapshots before and during that turn. Its tokens and duration must not be added again to the full Codex session. Missing role usage leaves total cost unknown. A run reference flags potential overlap even without a completion label. `knownLifecycleTokens` stays unknown unless meter coverage is established. Set `completion.coverage` only with evidence that the parent includes the child (`inclusive`) or meters it independently (`exclusive`, requires complete child usage). Repeated cumulative totals contribute no delta. Increment-only events require stable identities. See the [nested-turn accounting case](docs/ROADMAP.md#nested-turn-accounting). No raw messages are cached.

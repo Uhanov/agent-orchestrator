@@ -18,6 +18,7 @@ const usage = `Autodev — bounded local autonomous development
   autodev init [--preset auto|generic]
   autodev setup [--preview|--apply]
   autodev doctor
+  autodev observe [--project DIR] [--once] [--format jsonl]
   autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format json]
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
@@ -42,12 +43,25 @@ function show(s) {
 let output;
 async function main() {
   const { values, positionals } = parseArgs({ options: {
-    compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'},
+    once:{type:'boolean'},compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'},
     format:{type:'string'}, project: { type:'string', multiple:true }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}, apply:{type:'boolean'}, preview:{type:'boolean'}
   }, allowPositionals: true });
   const [cmd, id, ...extra] = positionals;
   const projects=values.project || [process.cwd()];
   values.project=projects.at(-1);
+  if(cmd==='observe' && !values.help) {
+    if(id || projects.length!==1 || (values.format && values.format!=='jsonl'))
+      throw Error('Expected observe [--project DIR] [--once] [--format jsonl]');
+    const {observe}=await import('./observe.mjs');
+    const close=await observe(values.project,{once:values.once,emit:r=>{
+      if(values.format) console.log(JSON.stringify(r));
+      else console.log('Passive ('+r.scope+') · '+r.status+' · session '+(r.session??'unknown')+
+        ' · tokens '+(r.sessionUsage?.total??'unknown')+' · observer '+r.overhead.elapsedMs.toFixed(1)+' ms · '+(r.storage??'no cache'));
+    }});
+    if(!values.once) for(const signal of ['SIGINT','SIGTERM']) process.once(signal,close);
+    return;
+  }
+  if(values.once) throw Error('--once requires observe');
   if(cmd==='stats' && !values.help) {
     if(id || (values.format && values.format!=='json')) throw Error('Expected stats [--format json]');
     const labels=values.labels?await readJson(values.labels).catch(()=>{throw Error('Unreadable stats labels');}):{};

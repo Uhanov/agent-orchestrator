@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ChildProcess} from 'node:child_process';
+import {mkdtemp,realpath,mkdir,readFile,writeFile,appendFile,readdir,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {observe} from '../src/observe.mjs';
+
+const line=e=>JSON.stringify(e)+'\n';
+const event=(usage,ordinal,cumulative=true)=>line({ordinal,type:'event_msg',payload:{type:'token_count',
+  info:{[cumulative?'total_token_usage':'last_token_usage']:{input_tokens:usage,cached_input_tokens:2,output_tokens:1}}}});
+async function fixture(t) {
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'passive-')));
+  const root=join(dir,'project'),home=join(dir,'history'),cache=join(dir,'cache');
+  await mkdir(root);
+  await writeFile(join(root,'user.txt'),'original');
+  const file=join(home,'sessions','rollout-chat.jsonl');
+  const events=[];
+  const options={home,cache,thread:'chat',emit:r=>events.push(r)};
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const init=async data=>{
+    await mkdir(join(home,'sessions'),{recursive:true});
+    await writeFile(file,line({type:'session_meta',payload:{id:'chat',cwd:root,base_instructions:'SECRET'}})+data);
+  };
+  return {file,root,events,options,init};
+}
+
+test('passive observation reads only appended events with no dispatch, prompt, tests or worktree',async t=>{
+  const {root,init,file,options,events}=await fixture(t);
+  await init(event(10,1));
+  const spawn=t.mock.method(ChildProcess.prototype,'spawn',()=>{throw Error('unexpected child');});
+  const first=await readFile(file,'utf8');
+  let notify;
+  const next=new Promise(resolve=>{notify=resolve;});
+  options.emit=r=>{events.push(r);if(r.sessionUsage?.total===21) notify();};
+  const close=await observe(root,options);
+  t.after(close);
+  assert.equal(events.at(-1).threadMatch,true);
+  const added=event(20,2)+event(20,2);
+  await appendFile(file,added);
+  let timer;
+  try {
+    await Promise.race([next,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('missing notification')),4000);})]);
+  } finally {clearTimeout(timer);await close();}
+  const r=events.at(-1);
+  assert.deepEqual(r.sessionUsage,{input:20,cached:2,uncached:18,output:1,total:21});
+  assert.equal(r.overhead.sourceBytes,Buffer.byteLength(first+added)+3*128);
+  for(const key of ['agentCalls','promptBytes','checks','worktrees']) assert.equal(r.overhead[key],0);
+  assert.equal(spawn.mock.callCount(),0);
+  assert.deepEqual(await readdir(root),['user.txt']);
+  assert.equal(await readFile(join(root,'user.txt'),'utf8'),'original');
+  assert.equal(await readFile(file,'utf8'),first+added);
+  await observe(root,{...options,once:true});
+  assert.equal(events.at(-1).overhead.sourceBytes,0);
+  assert.equal(events.at(-1).overhead.cacheWrites,0);
+  assert.doesNotMatch(JSON.stringify(events),/SECRET/);
+});
+
+test('passive missing source, ambiguous increments and counter resets stay unknown',async t=>{
+  const {root,init,options,events}=await fixture(t);
+  const read=async()=>{await observe(root,{...options,once:true});return events.at(-1).sessionUsage;};
+  assert.equal(await read(),null);
+  await init(event(8,1,false)+event(8,1,false)+event(5,2,false));
+  assert.equal((await read()).total,15);
+  await init(event(8,1,false)+event(8,2)+event(9,3));
+  assert.equal((await read()).total,10);
+  await init(event(10,1)+event(2,2));
+  assert.equal((await read()).total,null);
+  await init(event(8,undefined,false));
+  assert.equal((await read()).total,null);
+});
