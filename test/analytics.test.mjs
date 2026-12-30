@@ -89,3 +89,43 @@ test('unknown usage, unlinked goals and mixed model cohorts cannot prove savings
   assert.equal(report.tasks[2].input,null);
   assert.doesNotMatch(JSON.stringify(report),/private/);
 });
+
+test('linked external completion retains failed costs and excludes the rest of the parent session',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'handoff-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {codexHistory}=await import('../src/analytics.mjs');
+  const root=await (await import('node:fs/promises')).realpath(dir);
+  const run='20261230092404-61cadcfd';
+  const event=(type,props)=>({type:'event_msg',timestamp:'2026-12-30T09:00:00Z',payload:{type,...props}});
+  const count=n=>event('token_count',{info:{total_token_usage:{input_tokens:n,output_tokens:1}}});
+  const data=[{type:'session_meta',payload:{id:'parent',cwd:root}},count(100),
+    event('task_started',{turn_id:'t'}),count(130),
+    event('task_complete',{turn_id:'t',duration_ms:500,last_agent_message:'SECRET_MESSAGE '+run}),count(180)]
+    .map(x=>JSON.stringify(x)).join('\n')+'\n';
+  const file=join(root,'history.jsonl');
+  await writeFile(file,data);
+  const cache=await codexHistory.read(file,root,null,Buffer.byteLength(data));
+  assert.doesNotMatch(JSON.stringify(cache),/SECRET_MESSAGE/);
+  const parent=codexHistory.record(cache,'demo');
+  const blocked=runMetrics({id:run,status:'blocked',createdAt:'2026-12-30T09:00:00Z',blockedAt:'2026-12-30T09:06:00Z',
+    reportedTokens:287351,agentCalls:2,unknownUsageCalls:1,execution:{mode:'Full'},
+    agentUsage:[{role:'planner',known:true,inputTokens:285373,cachedInputTokens:240924,outputTokens:1978},
+      {role:'developer',known:false,reportedTokens:0}]},'demo');
+  const labels={['orchestrator:'+run]:{task:'repair',completion:{session:'parent',turn:'t',checks:'passed'}}};
+  assert.equal(analyze([blocked,parent]).tasks[0].status,'blocked');
+  const result=analyze([blocked,parent],{labels});
+  const [task]=result.tasks;
+  assert.equal(task.runStatus,'blocked');
+  assert.equal(task.status,'completed-externally');
+  assert.equal(task.blocks,1);
+  assert.equal(task.durationMs,360000);
+  assert.equal(task.total,null);
+  assert.equal(task.receipts[1].total,null);
+  assert.equal(task.knownTokens,287351);
+  assert.equal(task.knownLifecycleTokens,287381);
+  assert.equal(task.external.checks,'passed');
+  assert.equal(task.accepted,null);
+  assert.equal(result.summary.tokensPerAccepted,null);
+  assert.equal(result.summary.blockedOutcomes,1);
+  assert.equal(result.summary.tokens.sum,181);
+});

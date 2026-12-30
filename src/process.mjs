@@ -34,14 +34,14 @@ export async function stopGroup(pid, child) {
   }
   throw new Error('QA process-group cleanup uncertain; inspect before resuming.');
 }
-export async function execute(argv, { cwd, timeoutMs = 60_000, maxBytes = 8 * 1024 * 1024, log, env = process.env, ensureGroupExit = false } = {}) {
+export async function execute(argv, { cwd, timeoutMs = 60_000, maxBytes = 8 * 1024 * 1024, log, input, env = process.env, ensureGroupExit = false } = {}) {
   if (!Array.isArray(argv) || argv.length === 0 || !argv.every(x => typeof x === 'string')) throw new Error('Expected argv array');
   let child;
   const output = { stdout: '', stderr: '', code: null, timedOut: false, overflow: false, interrupted: false };
   let bytes = 0;
   await new Promise((resolve, reject) => {
     const group = process.platform !== 'win32';
-    child = spawn(argv[0], argv.slice(1), { cwd, env, shell: false, detached: group, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(argv[0], argv.slice(1), { cwd, env, shell: false, detached: group, stdio: [input===undefined?'ignore':'pipe', 'pipe', 'pipe'] });
     let killing = false, forceTimer;
     const terminate = () => {
       if (killing) return;
@@ -56,16 +56,21 @@ export async function execute(argv, { cwd, timeoutMs = 60_000, maxBytes = 8 * 10
     const cleanup = () => { clearTimeout(timer); clearTimeout(forceTimer); process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt); };
     const timer = setTimeout(() => { output.timedOut = true; terminate(); }, timeoutMs);
     const consume = stream => chunk => {
-      bytes += chunk.length;
+      bytes += Buffer.byteLength(chunk);
       if (bytes > maxBytes) { output.overflow = true; terminate(); return; }
       output[stream] += chunk.toString('utf8');
     };
-    child.stdout.on('data', consume('stdout'));
-    child.stderr.on('data', consume('stderr'));
+    child.stdout.setEncoding('utf8').on('data', consume('stdout'));
+    child.stderr.setEncoding('utf8').on('data', consume('stderr'));
     child.once('error', error => { cleanup(); reject(error); });
+    if (child.stdin) {
+      // A CLI can exit before reading the prompt. Never treat a broken pipe as success.
+      child.stdin.once('error', () => { output.inputFailed=true; });
+      child.stdin.end(input, 'utf8');
+    }
     child.once('close', code => { cleanup(); output.code = code; resolve(); });
   });
-  if (ensureGroupExit && process.platform!=='win32' && child.pid && groupExists(child.pid)) {
+  if ((ensureGroupExit || output.timedOut || output.interrupted || output.overflow) && process.platform!=='win32' && child.pid && groupExists(child.pid)) {
     await stopGroup(child.pid);
     output.code=1;
     output.stderr+='\nScenario left background processes; cleaned up and rejected.';
@@ -76,7 +81,7 @@ export async function execute(argv, { cwd, timeoutMs = 60_000, maxBytes = 8 * 10
   }
   return output;
 }
-export function passed(result) { return result.code === 0 && !result.timedOut && !result.overflow && !result.interrupted; }
+export function passed(result) { return result.code === 0 && !result.inputFailed && !result.timedOut && !result.overflow && !result.interrupted; }
 export async function git(cwd, ...args) {
   const result = await execute(['git', ...args], { cwd });
   if (!passed(result)) throw new Error(`git ${args[0]} failed: ${result.stderr.slice(-2000)}`);

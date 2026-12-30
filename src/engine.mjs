@@ -190,6 +190,9 @@ function session(project, state, onEvent) {
       prompt+='\nStop when required criteria and gates are satisfied. Optional visual polish is not a defect. Never relax functional, security or data integrity requirements.';
     prompt += '\nMaximum verification profile: '+policy.maxProfile+'.';
     if (compact) prompt += '\nRead only files relevant to this task and its acceptance. Use targeted searches and line ranges.';
+    if (role==='planner' || role==='parallelPlanner') {
+      prompt+='\nPlanning shares the run budget with implementation and review. Cached input counts. Prefer one focused lookup for a single task. Do not solve it during planning.';
+    }
     const specialist=role==='developer' && state.execution?.task && state.taskIndex===0 && selectedSkills
       ? selectedSkills : await skillContext(project.root,config.skills,role,params,catalog.skillFiles);
     prompt+=specialist.prompt;
@@ -210,7 +213,7 @@ function session(project, state, onEvent) {
     const charged = budgetTokens(res.usage,res.usageDetails,config.tokenBudget);
     const outcome = res.error || !res.usage.known ? 'Failed' : res.value?.status==='blocked'||res.value?.verdict==='blocked'||res.value?.action==='blocked' ? 'Blocked' : 'Completed';
     const used=specialist.skills.filter(s=>res.skillsUsed?.includes(s.id)).map(s=>s.id);
-    res.accounting = {n,role,promptBytes:Buffer.byteLength(prompt),...(used.length?{skillsUsed:used}:{}),...(specialist.skills.length?{skillsSupplied:specialist.skills}:{}),...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
+    res.accounting = {n,role,...(res.timedOut?{timedOut:true}:{}),promptBytes:Buffer.byteLength(prompt),...(used.length?{skillsUsed:used}:{}),...(specialist.skills.length?{skillsSupplied:specialist.skills}:{}),...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
     if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:charged,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
     return res;
   }
@@ -257,6 +260,11 @@ function session(project, state, onEvent) {
     state.inFlight = null;
     res.accounting.input=input;
     meter(res);
+    if (role==='developer' && !res.usage.known && res.error) {
+      await assertAllowed(state);
+      state.presentationFiles=await changedPaths(state.worktree);
+      state.unverifiedEdits=state.presentationFiles.length;
+    }
     if (role==='developer' && res.usage.known) {
       await assertAllowed(state);
       const paths=await changedPaths(state.worktree);
@@ -676,6 +684,14 @@ function session(project, state, onEvent) {
     return null;
   }
   const gateCatalog = () => ({focusedRunners:[...catalog.approved.keys()],detectedTools:catalog.tools.slice(0,8),documentationHints:catalog.hints,legacy:state.config.checks,adaptive:state.config.quality?.gates || [],verification:{policy:state.config.verification?.mode || 'legacy-mandatory',profiles:['targeted','standard','full'],userConstraints:state.verification.constraints,selectionOwner:'orchestrator',selectionRules:'Orchestrator selects and may raise the profile using risk, planned scope, and actual changed paths. Agents cannot lower, relabel, or omit mandatory checks.'},contextByDomain:state.config.quality?.contextByDomain || {}});
+  function planningCatalog() {
+    const gates=gateCatalog();
+    // Planning needs evidence scopes and applicability, not executable commands.
+    gates.legacy=Object.fromEntries(Object.entries(gates.legacy).map(([stage,commands])=>[stage,commands.length]));
+    gates.adaptive=gates.adaptive.map(({id,scope,stage,profile,paths,domains,runtime})=>
+      ({id,scope,stage,profile,paths,domains,runtime:!!runtime}));
+    return gates;
+  }
   function baselineEvidence() {
     return state.gateHistory.filter(h=>h.stage==='baseline').flatMap(h=>h.checks);
   }
@@ -829,7 +845,7 @@ function session(project, state, onEvent) {
       if (!state.tasks.length) {
         state.phase = 'planning';
         await save();
-        const plan = state.pendingPlan || await agent(state.parallel?'parallelPlanner':'planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:gateCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
+        const plan = state.pendingPlan || await agent(state.parallel?'parallelPlanner':'planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:planningCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
         await assertBranch(state);
         assert(await clean(state.worktree), 'Read-only planner changed the worktree.');
         if (plan.status === 'blocked') throw new Blocked(plan.question);

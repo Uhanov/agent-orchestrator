@@ -23,6 +23,10 @@ const tokens=r=>({...r,uncached:valid(r.input)&&valid(r.cached)&&r.cached<=r.inp
 export function runMetrics(s,project) {
   const calls=(s.agentUsage||[]).filter(c=>!c.admissionDenied);
   const known=s.unknownUsageCalls===0 && !s.inFlight && valid(s.reportedTokens) && calls.every(c=>c.known);
+  const receipts=calls.map(c=>({role:id(c.role),durationMs:c.elapsedMs??null,
+    total:c.known?c.reportedTokens??sum([c.inputTokens,c.outputTokens]):null,
+    input:c.known?c.inputTokens??null:null,cached:c.known?c.cachedInputTokens??null:null,
+    output:c.known?c.outputTokens??null:null}));
   const complete=known && s.agentUsage?.length===s.agentCalls;
   const end=date(s.completedAt||s.blockedAt), start=date(s.createdAt);
   const checks=s.gateHistory?.filter(h=>h.stage!=='baseline').flatMap(h=>h.checks);
@@ -35,8 +39,9 @@ export function runMetrics(s,project) {
     mode:['Direct','Standard','Full'].includes(s.execution?.mode)?s.execution.mode:null,
     complexity:levels.findLast(l=>risks.includes(l))??null,start,
     model:single([...new Set(calls.map(c=>id(c.model??s.resources?.calls?.find(x=>x.n===c.n)?.model)))]),effort:single([...new Set(calls.map(c=>id(c.effort)??effort))]),
+    receipts,knownTokens:sum(receipts.map(c=>c.total).filter(valid))??(known?s.reportedTokens:null),
     ...(complete?usageTotals(calls):{}),total:known?s.reportedTokens:null,
-    calls:s.agentUsage?.length===s.agentCalls?calls.length:s.agentCalls??null,followups:recoveries,recoveries,blocks:s.blockCount??null,retries:s.retryCount??null,
+    calls:s.agentUsage?.length===s.agentCalls?calls.length:s.agentCalls??null,followups:recoveries,recoveries,blocks:s.blockCount??(s.status==='blocked' && s.recoveries==null?1:null),retries:s.retryCount??null,
     durationMs:end&&start?Date.parse(end)-Date.parse(start):null,verificationMs:s.verificationMs??null,
     passed:checks?.filter(c=>c.passed&&!c.reused).length??null,failed:checks?.filter(c=>!c.passed).length??null,
     reused:checks?.filter(c=>c.reused).length??null,
@@ -90,8 +95,23 @@ function consume(a,e,root) {
   if(a.seen[eventKey]) return;
   a.seen[eventKey]=true;
   if(p.type==='user_message') a.messages++;
-  else if(p.type==='task_started') {a.started++;a.awaiting=true;}
+  else if(p.type==='task_started') {
+    a.started++;
+    a.awaiting=true;
+    a.active={turn:id(p.turn_id),before:a.last,start:date(e.timestamp)};
+  }
   else {
+    // A reference identifies a possible handoff, never approval. Only keep
+    // counters for that turn, not the message or the rest of the session.
+    const refs=unique(String(p.last_agent_message||'').match(/\b\d{14}-[a-f0-9]{8}\b/g)||[]);
+    if (p.type==='task_complete' && refs.length===1 && a.active?.turn && a.active.turn===p.turn_id) {
+      const before=a.active.before, after=a.last;
+      const total=before && after && !a.invalid && !a.awaiting && !a.delta && after.total>=before.total
+        ?after.total-before.total:null;
+      (a.references??=[]).push({run:refs[0],turn:a.active.turn,start:a.active.start,
+        end:date(e.timestamp),durationMs:valid(p.duration_ms)?p.duration_ms:null,total});
+    }
+    delete a.active;
     a.ended++;
     if(valid(p.duration_ms)) a.duration+=p.duration_ms;
     else a.missingTime=true;
@@ -146,7 +166,7 @@ export const codexHistory={
     const complete=a.started>0 && a.started===a.ended && !a.tail;
     const usage=a.invalid||a.awaiting?null:a.last&&a.delta?
       Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])])):a.last||a.delta;
-    return tokens({...empty(),project,source:'codex',session:a.session,task:null,mode:'Codex',start:a.start,
+    return tokens({...empty(),project,source:'codex',references:a.references,session:a.session,task:null,mode:'Codex',start:a.start,
       model:single(a.models),effort:single(a.efforts),complexity:null,...usage,
       calls:a.started||null,followups:a.messages? a.messages-1:null,
       durationMs:complete&&!a.missingTime?a.duration:null,verificationMs:null,status:null,
@@ -165,7 +185,7 @@ export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),
   adapter=codexHistory}={}) {
   root=await realpath(root);
   const project=id(basename(root))||hash(root).slice(0,12);
-  const path=join(cache,hash(JSON.stringify([3,root,home,adapter.name]))+'.json');
+  const path=join(cache,hash(JSON.stringify([4,root,home,adapter.name]))+'.json');
   let old={};
   try {old=JSON.parse(await readFile(path,'utf8'));} catch {}
   const entries={},records=new Map(),diagnostics={unreadable:0,duplicates:0,processed:0,cached:0};
@@ -214,15 +234,15 @@ function distribution(a) {
 function summary(rows) {
   const accepted=rows.filter(r=>r.accepted===true);
   const known=rows.filter(r=>r.accepted!=null);
-  const finished=rows.filter(r=>['ready','failed','blocked'].includes(r.status));
+  const finished=rows.filter(r=>['ready','failed','blocked'].includes(r.runStatus??r.status));
   const first=known.filter(r=>r.firstPass!=null);
   const cost=sum(rows.map(r=>r.total));
   return {n:rows.length,linked:rows.filter(r=>r.task).length,partial:rows.filter(r=>r.partial).length,
     tokens:distribution(rows.map(r=>r.total)),timeMs:distribution(rows.map(r=>r.durationMs)),
     interventions:sum(rows.map(r=>r.followups)),blocks:sum(rows.map(r=>r.blocks)),
-    blockedOutcomes:finished.filter(r=>r.status==='blocked').length,
-    successful:finished.filter(r=>r.status==='ready').length,outcomes:finished.length,
-    successRate:finished.length?finished.filter(r=>r.status==='ready').length/finished.length:null,
+    blockedOutcomes:finished.filter(r=>(r.runStatus??r.status)==='blocked').length,
+    successful:finished.filter(r=>(r.runStatus??r.status)==='ready').length,outcomes:finished.length,
+    successRate:finished.length?finished.filter(r=>(r.runStatus??r.status)==='ready').length/finished.length:null,
     accepted:accepted.length,acceptanceKnown:known.length,firstPassKnown:first.length,
     firstPassRate:first.length?first.filter(r=>r.firstPass).length/first.length:null,
     tokensPerAccepted:cost!=null && accepted.length && known.length===rows.length && rows.every(r=>r.task&&!r.partial)
@@ -237,9 +257,17 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
   for(const r of records) {
     const label=labels[r.source+':'+r.session]||{};
     const task=id(label.task)||r.task;
+    const completion=label.completion;
+    const session=completion && r.source==='orchestrator' && records.find(other=>
+      other.project===r.project && other.source==='codex' && other.session===completion.session);
+    const ref=session?.references?.find(x=>x.run===r.session && x.turn===completion.turn);
+    // The parent turn may enclose the entire run. Its totals already occur
+    // in the Codex session, so never add them to the session aggregate again.
+    const external=ref?{...ref,session:session.session,commit:id(completion.commit),
+      checks:['passed','failed'].includes(completion.checks)?completion.checks:null}:null;
     const key=JSON.stringify([r.project,task||r.session,task?null:r.source]);
     if(!groups.has(key)) groups.set(key,[]);
-    groups.get(key).push({...r,task,followups:valid(label.followups)?label.followups:r.followups,pair:r.pair||id(label.pair),complexity:['low','medium','high','critical'].includes(label.complexity)?label.complexity:r.complexity,
+    groups.get(key).push({...r,task,external,followups:valid(label.followups)?label.followups:r.followups,pair:r.pair||id(label.pair),complexity:['low','medium','high','critical'].includes(label.complexity)?label.complexity:r.complexity,
       accepted:typeof label.accepted==='boolean'?label.accepted:r.accepted,
       firstPass:typeof label.firstPass==='boolean'?label.firstPass:r.firstPass,
       status:['ready','failed','blocked'].includes(label.status)?label.status:r.status});
@@ -252,6 +280,26 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
     const t={...last,sessions:list.map(r=>r.session),attempts:list.length,
       attribution:last.task?'linked':'uncertain',partial:list.some(r=>r.partial)};
     for(const k of fields) t[k]=sum(list.map(r=>r[k]));
+    t.knownTokens=sum(list.map(r=>r.knownTokens??r.total).filter(valid));
+    t.receipts=list.flatMap(r=>r.receipts||[]);
+    if(t.external) {
+      t.manualContinuations=1;
+      t.runDurationMs=t.durationMs;
+      t.runCalls=t.calls;
+      t.runTotal=t.total;
+      // Keep aggregate calls attributed to the original source. The enclosing
+      // Codex turn is already counted once in its own session.
+      t.lifecycleCalls=sum([t.calls,1]);
+      // A linked parent turn can overlap the nested run. Keep both timings.
+      t.lifecycleDurationMs=t.external.start && t.external.end && t.start && t.durationMs!=null
+        ?Math.max(Date.parse(t.external.end),Date.parse(t.start)+t.durationMs)-Math.min(Date.parse(t.start),Date.parse(t.external.start)):null;
+      t.runStatus=last.status;
+      t.status='completed-externally';
+      t.knownLifecycleTokens=sum([t.knownTokens,t.external.total]);
+      t.partial=true;
+      t.total=null;
+      t.input=t.cached=t.output=null;
+    }
     for(const k of ['mode','model','effort','source','complexity']) t[k]=single([...new Set(list.map(r=>r[k]))]);
     for(const k of ['selected','used']) t[k]=list.every(r=>r[k]!=null)?unique(list.flatMap(r=>r[k])):null;
     if(list.length>1) t.firstPass=false;
@@ -298,6 +346,8 @@ export function printStats(result) {
     'follow-ups '+fmt(r.interventions),'blocks '+fmt(r.blocks)+' (blocked outcomes '+r.blockedOutcomes+')'
   ].join(' · '));
   for(const p of result.pairs) lines.push('Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical);
+  for(const t of result.tasks.filter(t=>t.external))
+    lines.push(t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · known lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');
   if(!result.tasks.length) lines.push('No matching records');
   if(result.tasks.some(r=>!r.task)) lines.push('Unlinked runs/sessions are observations, not confirmed tasks.');
   if(result.diagnostics) lines.push('History files '+result.diagnostics.historyFiles+' · unreadable '+result.diagnostics.unreadable+

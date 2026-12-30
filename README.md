@@ -499,3 +499,22 @@ The private cache in `~/.cache/agent-orchestrator` (override with `AUTODEV_STATS
 Backlog IDs are hashed and linked automatically. Use the same task label only for attempts on one goal. Unlinked sessions can contain many tasks and remain uncertain. For a manually verified matched comparison, assign distinct task IDs and the same `pair` ID to two arms with identical starting files, task, permissions and criteria. Stats requires matching known model and effort. The owner establishes comparability. `--checkout` reads only the archived pilot measurements and result hashes, independently of live history.
 
 Implementation success uses known outcomes, including blocked attempts. Only explicit owner labels establish acceptance. The latest linked attempt determines outcome. First-pass rates use known judgements. Tokens per accepted task divide the entire group's usage, including failures, by accepted tasks only when attribution, outcome labels and usage are sufficiently complete. Incomplete groups return unknown. Descriptive differences across unmatched groups do not establish savings.
+
+### Interrupted Codex work and external completion
+
+The Codex adapter passes `-- -`, writes one UTF-8 prompt and ends stdin. A stdin notice alone does not establish a stalled turn. Inspect the private invocation and event receipts for actual tool activity, timeouts and terminal usage. Planner sees gate applicability and evidence requirements without command bodies. Detailed diagnosis belongs to Developer. Prompt guidance cannot enforce a hard limit on internal tool reads.
+
+Use `autodev report RUN_ID` and `git worktree list` to locate the candidate by branch. Inspect `git status --short`, `git diff HEAD` and untracked files there. Treat partial edits as unverified. Keep the candidate intact. Resume only from the original checkout after confirming the recorded tree and usage. Unknown usage blocks replay. If completing manually, review individual changes in isolation and rerun required checks before accepting anything. Never bulk-copy the candidate over the owner checkout.
+
+If a Codex turn finished a blocked run, use this entry in the local stats labels file after verifying its final report and checks:
+
+```json
+{
+  "orchestrator:RUN_ID": {
+    "task": "repair-17",
+    "completion": {"session":"SESSION_ID","turn":"TURN_ID","commit":"COMMIT_ID","checks":"passed"}
+  }
+}
+```
+
+The final message must reference exactly one matching run ID. Stats retains the blocked run, per-role receipts and the external outcome separately. External checks are owner-supplied metadata, not internal gate receipts or user acceptance. The external token delta covers the entire enclosing turn, including coordination. It requires valid cumulative snapshots before and during that turn. Its tokens and duration must not be added again to the full Codex session. Missing role usage leaves total cost unknown. Use `knownLifecycleTokens` only as partial evidence. No raw messages are cached.

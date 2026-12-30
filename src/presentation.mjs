@@ -31,7 +31,7 @@ export function blockerCategory(message) {
 function recoveryStatus(s) {
   const message=String(s.question||'');
   const role=s.agentUsage?.at(-1)?.role;
-  const saved=s.partialTree?'Partial edits':s.pending?.review?'Reviewed snapshot':s.pending?.stage==='task'?'Staged implementation':
+  const saved=s.unverifiedEdits?('Unverified candidate edits ('+s.unverifiedEdits+')'):s.partialTree?'Partial edits':s.pending?.review?'Reviewed snapshot':s.pending?.stage==='task'?'Staged implementation':
     s.completed.length?'Accepted task commits':s.tasks.length?'Task scope':'Run metadata';
   let category='owner', reason='Decision required', action='Inspect the private report and resume with the requested guidance.';
   if (s.inFlight || s.unknownUsageCalls) [category,reason,action]=['uncertain','Operation or usage unconfirmed','Inspect private receipts before any further dispatch.'];
@@ -44,6 +44,11 @@ function recoveryStatus(s) {
   else if (/verification infrastructure|check failed/i.test(message)) [category,reason,action]=['verification','Verification failed or unavailable','Inspect the failing command log and restore its prerequisites.'];
   else if (/Direct could not|Direct requires/i.test(message) || role==='developer') [category,reason,action]=['implementation','Implementation incomplete','Inspect the candidate and clarify the required change.'];
   else if (/plan exceeds|plan does not cover|internal/i.test(message)) [category,reason,action]=['orchestrator','Plan incompatible with scope or limits','Inspect the plan and resolve the scope conflict.'];
+  if (role==='developer' && (s.unverifiedEdits || s.agentUsage?.at(-1)?.timedOut)) {
+    if (s.agentUsage.at(-1).timedOut) reason='Developer timed out'+(s.unknownUsageCalls?' • usage unknown':'');
+    action='Find the candidate by branch with git worktree list. Inspect git status and git diff HEAD there. '+
+      (s.unknownUsageCalls?'Reconcile usage before another dispatch.':'Resume only after verifying the saved tree.');
+  }
   return {saved,category,reason,action};
 }
 

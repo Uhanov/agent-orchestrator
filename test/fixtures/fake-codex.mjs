@@ -12,9 +12,22 @@ if (args.at(-1)==='--version') {
 }
 const schema = JSON.parse(await readFile(args[args.indexOf('--output-schema') + 1], 'utf8'));
 const path = args[args.indexOf('--output-last-message') + 1];
-const prompt = args.at(-1);
+if (args.at(-1)!=='-') throw Error('Expected prompt on stdin');
+let prompt='';
+process.stdin.setEncoding('utf8');
+for await (const chunk of process.stdin) prompt+=chunk;
+if (!prompt.startsWith('Workspace: ')) throw Error('Incomplete prompt');
 const scenario = JSON.parse(await readFile('scenario.json','utf8')).scenario;
 const props = schema.properties;
+if (scenario==='timeout-edits' && props.tasks) {
+  if (!prompt.includes('Leave root-cause diagnosis') || prompt.includes("readFileSync('feature.txt'"))
+    throw Error('Unbounded planning context');
+}
+if (scenario==='timeout-edits' && props.summary) {
+  await writeFile('feature.txt','partial');
+  console.log(JSON.stringify({type:'turn.started'}));
+  await new Promise(resolve=>setTimeout(resolve,30000));
+}
 if (scenario==='partial-provider' && props.summary) {
   if (await readFile('feature.txt','utf8')==='old') {
     await writeFile('feature.txt','partial');

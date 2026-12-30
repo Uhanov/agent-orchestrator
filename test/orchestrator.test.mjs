@@ -920,3 +920,38 @@ test('stats automatically includes new runs and updates a resumed run in place',
   assert.ok(record.verificationMs>0);
   assert.deepEqual(await stats(),after);
 });
+
+test('Codex stdin receives one exact prompt and EOF, including multi-byte piped input',async()=>{
+  const mock=`let data='';process.stdin.setEncoding('utf8');
+    process.stdin.on('data',s=>data+=s);
+    process.stdin.on('end',()=>process.stdout.write(data));
+    console.error('Reading additional input from stdin. Close stdin to start the turn.');`;
+  const child=spawn(process.execPath,['-e',mock],{stdio:'pipe'});
+  try {
+    await once(child.stderr,'data');
+    assert.equal(child.exitCode,null);
+    const closed=once(child,'close');
+    child.stdin.end();
+    assert.equal((await closed)[0],0);
+  } finally {if(child.exitCode===null) child.kill();}
+  const input='-- $HOME Привет 👋\n'.repeat(10000);
+  const result=await execute([process.execPath,'-e',mock],{input,timeoutMs:3000});
+  assert.ok(passed(result));
+  assert.equal(result.stdout,input);
+});
+
+test('Developer timeout retains unverified edits without assuming zero usage or allowing replay',async()=>{
+  const p=await setup('timeout-edits',c=>({...c,limits:{...c.limits,commandTimeoutSeconds:2}}));
+  const events=[];
+  const s=await startRun(p,'Fix feature',{},{onEvent:e=>events.push(e)});
+  assert.equal(s.status,'blocked');
+  assert.equal(s.unknownUsageCalls,1);
+  assert.equal(s.agentUsage.at(-1).timedOut,true);
+  assert.deepEqual(s.presentationFiles,['feature.txt']);
+  assert.equal(await readFile(join(s.worktree,'feature.txt'),'utf8'),'partial');
+  assert.equal(await readFile(join(p.root,'feature.txt'),'utf8'),'old');
+  assert.equal(await git(s.worktree,'diff','--cached','--name-only'),'');
+  assert.match(events.at(-1).state.recovery.action,/git diff HEAD/);
+  assert.match(renderReport(s),/Unverified candidate/);
+  await assert.rejects(resumeRun(p,s.id,'continue'),/usage is unknown/);
+});
