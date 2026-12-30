@@ -329,9 +329,15 @@ function session(project, state, onEvent) {
           await save();
           const timeoutMs = Math.min(remaining(), state.config.limits.commandTimeoutSeconds * 1000);
           const logName = String(seq).padStart(3,'0') + '-check-' + kind;
-          result = gate.runtime
-            ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
-            : await runCommand(argv,{cwd:workspace.worktree,env,timeoutMs,log:join(directory,'logs',logName+'.json')});
+          const checkStarted=performance.now();
+          try {
+            result = gate.runtime
+              ? await runRuntimeGate({gate,config:state.config.qa,cwd:workspace.worktree,directory:join(directory,'logs',logName+'-qa'),timeoutMs})
+              : await runCommand(argv,{cwd:workspace.worktree,env,timeoutMs,log:join(directory,'logs',logName+'.json')});
+          } finally {
+            if (state.analyticsVersion && kind!=='setup')
+              state.verificationMs+=Math.round(performance.now()-checkStarted);
+          }
           if (gate.runtime) await atomicJson(join(directory,'logs',logName+'.json'),result);
           state.inFlight = null;
           await save();
@@ -875,6 +881,7 @@ function session(project, state, onEvent) {
       state.status = 'blocked';
       state.question = error instanceof Error ? error.message : String(error);
       if (error instanceof WorkspaceError) state.workspaceIssue = error.hint;
+      if (state.analyticsVersion) state.blockCount++;
       state.blockedAt=now();
       await save();
       emit('approval.required',{reason:state.inFlight?'uncertain-operation':'inspect-private-report'});
@@ -906,6 +913,7 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
       version: 2, id, goal, config, context, base, expectedHead: base, worktree, branch,
       workspace: {root:project.root, parent:location.base},
       createdAt: now(), deadlineAt: new Date(Date.now() + config.limits.maxMinutes * 60_000).toISOString(),
+      analyticsVersion:1, verificationMs:0, blockCount:0,
       retryCount:0, presentationFiles:[], status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
     state.verification={constraints:parseVerificationConstraints(normalizeRequirements(goal).source).constraints,decisions:[]};

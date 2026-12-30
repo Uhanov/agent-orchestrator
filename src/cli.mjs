@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { join } from 'node:path';
+import { runMetrics,collect,analyze,printStats,checkoutRecords } from './analytics.mjs';
+import { basename,join,resolve } from 'node:path';
 import { initProject, openProject, listRuns, unlock, readJson, validateConfig, projectRoot, runDir, backlogQueue } from './project.mjs';
 import { WorkspaceError } from './workspace.mjs';
 import { startRun, resumeRun } from './engine.mjs';
@@ -17,6 +18,7 @@ const usage = `Autodev — bounded local autonomous development
   autodev init [--preset auto|generic]
   autodev setup [--preview|--apply]
   autodev doctor
+  autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format json]
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
   autodev run [--goal "Outcome"]
@@ -34,14 +36,51 @@ run or supervise without --goal selects the highest-priority new approved backlo
 Changes stay on a candidate branch, never auto-merged or pushed.
 `;
 function show(s) {
-  console.log(JSON.stringify({ id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, resources:s.resources ? {mode:s.config.resources.mode,alerts:s.resources.alerts.length,stop:s.resources.stop,lastCall:s.resources.calls.at(-1),advisories:s.resources.advisories.length} : undefined, provider:s.config.provider?.kind || 'codex', parallel:s.parallel ? {activeWave:s.parallel.activeWave,waves:s.parallel.waves.length,disabled:s.parallel.disabled} : undefined, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
+  const {mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted}=runMetrics(s,basename(s.workspace?.root||process.cwd()));
+  console.log(JSON.stringify({ analytics:{mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted}, id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, resources:s.resources ? {mode:s.config.resources.mode,alerts:s.resources.alerts.length,stop:s.resources.stop,lastCall:s.resources.calls.at(-1),advisories:s.resources.advisories.length} : undefined, provider:s.config.provider?.kind || 'codex', parallel:s.parallel ? {activeWave:s.parallel.activeWave,waves:s.parallel.waves.length,disabled:s.parallel.disabled} : undefined, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
 }
 let output;
-try {
+async function main() {
   const { values, positionals } = parseArgs({ options: {
-    format:{type:'string'}, project: { type:'string', default: process.cwd() }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}, apply:{type:'boolean'}, preview:{type:'boolean'}
+    compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'},
+    format:{type:'string'}, project: { type:'string', multiple:true }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}, apply:{type:'boolean'}, preview:{type:'boolean'}
   }, allowPositionals: true });
   const [cmd, id, ...extra] = positionals;
+  const projects=values.project || [process.cwd()];
+  values.project=projects.at(-1);
+  if(cmd==='stats' && !values.help) {
+    if(id || (values.format && values.format!=='json')) throw Error('Expected stats [--format json]');
+    const labels=values.labels?await readJson(values.labels).catch(()=>{throw Error('Unreadable stats labels');}):{};
+    const input={records:[],diagnostics:{historyFiles:0,unreadable:0,cached:0,processed:0,duplicates:0}};
+    if(values.checkout) {
+      input.records=await checkoutRecords();
+      delete input.diagnostics;
+    } else {
+      const roots=new Set();
+      for(const path of projects) {
+        try {roots.add(await projectRoot(path));}
+        catch(error) {
+          if(!/^[a-zA-Z0-9_-]+$/.test(path)) throw error;
+          roots.add(await projectRoot(resolve('..',path)));
+        }
+      }
+      const seen=new Set();
+      for(const root of roots) {
+        const {records,diagnostics}=await collect(root);
+        for(const key of Object.keys(diagnostics).filter(k=>k!=='cacheUnavailable'))
+          input.diagnostics[key]+=diagnostics[key]||0;
+        if(diagnostics.cacheUnavailable) input.diagnostics.cacheUnavailable=true;
+        for(const row of records) {
+          const key=row.source+':'+row.session;
+          if(!seen.has(key)) input.records.push(row);
+          seen.add(key);
+        }
+      }
+    }
+    const result={...analyze(input.records,{...values,labels}),diagnostics:input.diagnostics};
+    console.log(values.format==='json'?JSON.stringify(result,null,2):printStats(result));
+    return;
+  }
   if(values.format) {
     if(!formats.includes(values.format)) throw new Error('Unknown presentation format');
     if(!['run','resume','supervise','status','report'].includes(cmd)) throw new Error('Presentation format unsupported for this command');
@@ -98,7 +137,8 @@ try {
       } else throw new Error('Unknown command: ' + cmd);
     }
   }
-} catch (error) {
+}
+try { await main(); } catch (error) {
   if(output) output.emit(event(null,null,'run.failed',{reason:error instanceof WorkspaceError ? error.hint : blockerCategory(error instanceof Error?error.message:String(error))}));
   console.error(output?'Agent Orchestrator command rejected; inspect local diagnostics.':error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

@@ -463,3 +463,39 @@ Event envelope v1 contains `version`, `type`, `at` (UTC ISO timestamp), `runId`,
 Progress reports accepted tasks against the current plan; the plan may expand. Token consumption is provider-reported and budget charges follow the configured weighting. The elapsed time includes owner pauses. Model labels identify the configured request, since providers may not report the effective model. Repair retries count task reattempts and appended final repair tasks. Remaining budget is unknown when usage is incomplete. Status and report show the last saved run state, which may be stale after an abrupt process termination. File lists are recorded candidate paths until the final diff is verified; blocked runs may retain unaccepted changes in candidate or worker worktrees. Events omit raw prompts, provider output, command arguments, configuration, owner guidance and diagnostic text. Project/goal names, model IDs, gate IDs and artifact paths are local metadata with common credential/control-character redaction; arbitrary secrets embedded in names or goal text cannot be reliably detected, so keep streams local and avoid embedding secrets in those fields. The original detailed report contains private diagnostics and evidence.
 
 Coding clients differ in whether they stream tool output, render Markdown or buffer until exit. The CLI has no dependency on client-specific rendering APIs; buffered clients can display the compact report after completion and query status when supported. Dashboard, MCP and the VS Code extension are future integrations.
+
+## Execution Analytics
+
+Run from a Git checkout. No provider, telemetry service, installer or background process is needed.
+
+```sh
+autodev stats
+autodev stats --project goal-breaker
+autodev stats --compare --period 30d
+autodev stats --project ../goal-breaker --format json
+autodev stats --checkout --compare
+```
+
+Use `node /Users/slava/agent-orchestrator/src/cli.mjs` instead of `autodev` for a local checkout. A project can be a path or sibling directory name. Repeat `--project` to compare projects. Use distinct checkout names. The period selects by the latest linked attempt's start and includes earlier attempts in its cost. Compare splits project and mode groups by model, reasoning effort and deterministic task risk. Missing values are JSON null or unknown. Means and medians use known observations only. See `summary`, `cohorts`, `tasks`, `pairs` and `diagnostics` in JSON.
+
+Runs record verification time and blocks in existing state. Run summaries include local metrics. Stats reads current snapshots from the Git common directory and ordinary Codex rollouts from `$CODEX_HOME/{sessions,archived_sessions}` (default `~/.codex`). For offline import, point CODEX_HOME **for the stats command only** at a directory containing copies in those subdirectories. Session metadata must identify the checkout. JSONL and, with Node's native Zstandard support, JSONL.zst are supported. Missing history, excluded exec/subagent/fork records or unavailable compression support can limit coverage. Check diagnostics. The internal adapter contract is `name`, `read(file,root,previous,size)` and `record(counters,project)`. Never return conversation content in adapter counters.
+
+The private cache in `~/.cache/agent-orchestrator` (override with `AUTODEV_STATS_DIR`) holds identifiers, counters, input file fingerprints and offsets. Keep it outside tracked files. Unchanged files are skipped, growing plain rollouts resume at the last full line and changed compressed files are decoded again. If cache writes are unavailable, reports still work. No original history is edited. Cached input is a subset of input. Totals are provider-reported tokens, not weighted budgets or money.
+
+### Connecting Goal Breaker and recording acceptance
+
+1. Run `node /Users/slava/agent-orchestrator/src/cli.mjs stats --project /Users/slava/goal-breaker --period 30d --format json`. No project config changes are required.
+2. Use a separate ordinary Codex session per goal or run Orchestrator normally. Re-run stats to see the new session or updated run. A Codex turn counts as a coding invocation, not an internal API request. Follow-ups count additional visible user messages or Orchestrator resumes. They are proxies for manual work. Codex durations sum reported turns. Orchestrator durations include waiting between start and completion or blocking.
+3. After checking the result, optionally provide a local file via `--labels /path/to/labels.json` with opaque IDs from the JSON report. Example for a failed attempt followed by a correction:
+
+```json
+{
+  "orchestrator:RUN_ID_1": {"task":"fix-17","followups":0},
+  "orchestrator:RUN_ID_2": {"task":"fix-17","followups":1,"accepted":true,"firstPass":false},
+  "codex:SESSION_ID": {"task":"fix-18","status":"ready","accepted":true,"firstPass":true,"complexity":"low"}
+}
+```
+
+Backlog IDs are hashed and linked automatically. Use the same task label only for attempts on one goal. Unlinked sessions can contain many tasks and remain uncertain. For a manually verified matched comparison, assign distinct task IDs and the same `pair` ID to two arms with identical starting files, task, permissions and criteria. Stats requires matching known model and effort. The owner establishes comparability. `--checkout` reads only the archived pilot measurements and result hashes, independently of live history.
+
+Implementation success uses known outcomes, including blocked attempts. Only explicit owner labels establish acceptance. The latest linked attempt determines outcome. First-pass rates use known judgements. Tokens per accepted task divide the entire group's usage, including failures, by accepted tasks only when attribution, outcome labels and usage are sufficiently complete. Incomplete groups return unknown. Descriptive differences across unmatched groups do not establish savings.

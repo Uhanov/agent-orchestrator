@@ -1,0 +1,306 @@
+import {createHash} from 'node:crypto';
+import {createReadStream} from 'node:fs';
+import {readdir,readFile,stat,mkdir,realpath} from 'node:fs/promises';
+import {basename,join,resolve,sep} from 'node:path';
+import {homedir} from 'node:os';
+import * as zlib from 'node:zlib';
+import {git} from './process.mjs';
+import {atomicJson} from './project.mjs';
+import {usageTotals,codexUsage} from './tokenUsage.mjs';
+import {taskLevel} from './resources.mjs';
+
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const valid=x=>Number.isSafeInteger(x)&&x>=0;
+const id=x=>typeof x==='string' && /^[a-zA-Z0-9._-]{1,100}$/.test(x) && !/^(sk-|ghp_|github_pat_|AKIA|bearer)/i.test(x)?x:null;
+const unique=a=>[...new Set(a.filter(Boolean))];
+const sum=a=>a.length && a.every(valid)?a.reduce((x,y)=>x+y,0):null;
+const fields=['input','cached','output','total','durationMs','verificationMs','calls','followups','retries','blocks','recoveries','passed','failed','reused'];
+const single=a=>a.includes(null)?null:a.length===1?a[0]:a.length?'mixed':null;
+const empty=()=>Object.fromEntries(fields.map(k=>[k,null]));
+const date=x=>typeof x==='string' && Number.isFinite(Date.parse(x))?new Date(x).toISOString():null;
+const tokens=r=>({...r,uncached:valid(r.input)&&valid(r.cached)&&r.cached<=r.input?r.input-r.cached:null});
+
+export function runMetrics(s,project) {
+  const calls=(s.agentUsage||[]).filter(c=>!c.admissionDenied);
+  const known=s.unknownUsageCalls===0 && !s.inFlight && valid(s.reportedTokens) && calls.every(c=>c.known);
+  const complete=known && s.agentUsage?.length===s.agentCalls;
+  const end=date(s.completedAt||s.blockedAt), start=date(s.createdAt);
+  const checks=s.gateHistory?.filter(h=>h.stage!=='baseline').flatMap(h=>h.checks);
+  const recoveries=s.recoveries?.length ?? (s.analyticsVersion?0:null);
+  const levels=['low','medium','high','critical'];
+  const risks=s.tasks?.map(t=>taskLevel(t))||[];
+  const command=s.config?.codex?.command || [];
+  const effort=command.includes('--effort')?id(command[command.indexOf('--effort')+1]):null;
+  return tokens({...empty(),project,source:'orchestrator',session:id(s.id),task:s.goal?.id?hash(s.goal.id):null,
+    mode:['Direct','Standard','Full'].includes(s.execution?.mode)?s.execution.mode:null,
+    complexity:levels.findLast(l=>risks.includes(l))??null,start,
+    model:single([...new Set(calls.map(c=>id(c.model??s.resources?.calls?.find(x=>x.n===c.n)?.model)))]),effort:single([...new Set(calls.map(c=>id(c.effort)??effort))]),
+    ...(complete?usageTotals(calls):{}),total:known?s.reportedTokens:null,
+    calls:s.agentUsage?.length===s.agentCalls?calls.length:s.agentCalls??null,followups:recoveries,recoveries,blocks:s.blockCount??null,retries:s.retryCount??null,
+    durationMs:end&&start?Date.parse(end)-Date.parse(start):null,verificationMs:s.verificationMs??null,
+    passed:checks?.filter(c=>c.passed&&!c.reused).length??null,failed:checks?.filter(c=>!c.passed).length??null,
+    reused:checks?.filter(c=>c.reused).length??null,
+    status:['ready','blocked','running','failed'].includes(s.status)?s.status:null,
+    selected:s.execution?unique([...(s.execution.selectedSkills||[]),...calls.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[])].map(id)):null,
+    used:calls.some(c=>c.skillsUsed)?unique(calls.flatMap(c=>c.skillsUsed||[]).map(id)):null,
+    accepted:null,firstPass:null,partial:!complete||!end||!s.execution});
+}
+
+// Keep only counters and opaque event identities. Never cache raw rollout rows.
+function addUsage(a,u,cumulative,key) {
+  if (!u) return;
+  const {usage,details:d}=codexUsage(JSON.stringify({type:'turn.completed',usage:u}));
+  if (!usage.known || (u.total_tokens!=null && u.total_tokens!==usage.tokens)) {a.invalid=true;return;}
+  const next={input:d.inputTokens,cached:d.cachedInputTokens??null,output:d.outputTokens,total:usage.tokens};
+  if (cumulative) {
+    if (a.last && (a.last.input>next.input || a.last.output>next.output)) a.invalid=true;
+    if(a.last && a.last.total===next.total) return;
+    a.last=next;
+    a.delta=null;
+  } else {
+    if (a.seen[key]) return;
+    a.seen[key]=true;
+    a.delta=a.delta?Object.fromEntries(Object.keys(next).map(k=>[k,sum([a.delta[k],next[k]])])):next;
+  }
+}
+function consume(a,e,root) {
+  const p=e.payload||{};
+  if (e.type==='session_meta') {
+    const dir=p.cwd && resolve(p.cwd);
+    if (!dir || (dir!==root&&!dir.startsWith(root+sep)) || /\/\.agent-orchestrator-|\/\.git\/autodev\//.test(dir) ||
+        p.source?.subagent || p.source==='exec' || p.forked_from_id) {a.skip=true;return;}
+    a.session=id(p.id||p.session_id);
+    a.start=date(p.timestamp||e.timestamp);
+  }
+  if(e.type==='turn_context') {
+    a.models=unique([...a.models,id(p.model)]);
+    a.efforts=unique([...a.efforts,id(p.effort)]);
+  }
+  if(e.type==='skill.used' && id(e.id)) a.skills=unique([...(a.skills||[]),e.id]);
+  if(e.type!=='event_msg' || !['token_count','task_started','task_complete','turn_aborted','user_message'].includes(p.type)) return;
+  const key=hash(JSON.stringify([p.type,e.ordinal??e.id??e.timestamp??a.offset,p.info?.last_token_usage,p.turn_id,p.client_id]));
+  if(p.type==='token_count') {
+    const info=p.info;
+    if(info?.total_token_usage || info?.last_token_usage) a.awaiting=false;
+    if(info?.total_token_usage) addUsage(a,info.total_token_usage,true,key);
+    else if(info?.last_token_usage) addUsage(a,info.last_token_usage,false,key);
+  }
+  if(!['task_started','user_message','task_complete','turn_aborted'].includes(p.type)) return;
+  const eventKey=p.turn_id && p.type!=='user_message'?hash(p.type+p.turn_id):key;
+  if(a.seen[eventKey]) return;
+  a.seen[eventKey]=true;
+  if(p.type==='user_message') a.messages++;
+  else if(p.type==='task_started') {a.started++;a.awaiting=true;}
+  else {
+    a.ended++;
+    if(valid(p.duration_ms)) a.duration+=p.duration_ms;
+    else a.missingTime=true;
+  }
+}
+export const codexHistory={
+  name:'codex',
+  async read(file,root,previous,size) {
+    const compressed=file.endsWith('.zst');
+    const a=previous && !compressed?structuredClone(previous):
+      {models:[],efforts:[],messages:0,started:0,ended:0,duration:0,seen:{},offset:0};
+    if(a.skip||!size||a.offset===size) return a;
+    if(compressed&&!zlib.createZstdDecompress) throw Error('Zstandard unavailable');
+    const raw=createReadStream(file,{start:a.offset,end:size-1,highWaterMark:256*1024});
+    const stream=compressed?raw.pipe(zlib.createZstdDecompress()):raw;
+    if(compressed) raw.on('error',err=>stream.destroy(err));
+    try {
+      // Track byte offsets, including CRLF. Leave a partial last line for the next scan.
+      let parts=[],length=0;
+      scan: for await(const chunk of stream) {
+        let start=0;
+        while(start<chunk.length) {
+          const end=chunk.indexOf(10,start);
+          const piece=chunk.subarray(start,end===-1?chunk.length:end);
+          length+=piece.length;
+          // Large tool results and images are irrelevant. Buffer only lines
+          // whose header can carry analytics, with a bounded metadata size.
+          if(length<=4*1024*1024) parts.push(piece);
+          if(end===-1) break;
+          a.offset+=length+1;
+          const prefix=parts[0]?.subarray(0,320).toString()||'';
+          if(length<=4*1024*1024 && (prefix.length<100 || /"type"\s*:\s*"(?:session_meta|turn_context|event_msg|skill.used)"/.test(prefix))) {
+            try {
+              const event=JSON.parse((parts.length===1?parts[0]:Buffer.concat(parts)).toString());
+              if(event.type==='session_meta' && typeof event.payload?.cwd==='string')
+                event.payload.cwd=await realpath(event.payload.cwd).catch(()=>event.payload.cwd);
+              consume(a,event,root);
+            } catch {a.invalid=true;}
+            if(a.skip) break scan;
+          } else if(length>4*1024*1024 && /"type":"(?:session_meta|token_count)"/.test(prefix)) a.invalid=true;
+          start=end+1;
+          length=0;
+          parts=[];
+        }
+      }
+      a.tail=length>0;
+    } finally {stream.destroy();raw.destroy();}
+    return a;
+  },
+  record(a,project) {
+    if(a.skip||!a.session) return null;
+    const complete=a.started>0 && a.started===a.ended && !a.tail;
+    const usage=a.invalid||a.awaiting?null:a.last&&a.delta?
+      Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])])):a.last||a.delta;
+    return tokens({...empty(),project,source:'codex',session:a.session,task:null,mode:'Codex',start:a.start,
+      model:single(a.models),effort:single(a.efforts),complexity:null,...usage,
+      calls:a.started||null,followups:a.messages? a.messages-1:null,
+      durationMs:complete&&!a.missingTime?a.duration:null,verificationMs:null,status:null,
+      selected:null,used:a.skills??null,accepted:null,firstPass:null,partial:!complete||!usage||!a.messages});
+  }
+};
+
+async function files(dir,match,errors) {
+  try {
+    return (await readdir(dir,{recursive:true,withFileTypes:true}))
+      .filter(f=>f.isFile()&&match.test(f.name)).map(f=>join(f.parentPath,f.name));
+  } catch(e) {if(e.code!=='ENOENT') errors.unreadable++;return [];}
+}
+export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),'.codex'),
+  cache=process.env.AUTODEV_STATS_DIR||join(homedir(),'.cache','agent-orchestrator'),
+  adapter=codexHistory}={}) {
+  root=await realpath(root);
+  const project=id(basename(root))||hash(root).slice(0,12);
+  const path=join(cache,hash(JSON.stringify([3,root,home,adapter.name]))+'.json');
+  let old={};
+  try {old=JSON.parse(await readFile(path,'utf8'));} catch {}
+  const entries={},records=new Map(),diagnostics={unreadable:0,duplicates:0,processed:0,cached:0};
+  const common=await git(root,'rev-parse','--path-format=absolute','--git-common-dir');
+  const runs=join(common,'autodev','runs');
+  const states=(await files(runs,/^state\.json$/,diagnostics)).filter(f=>resolve(f,'../..')===runs);
+  const rollouts=[];
+  for(const d of ['sessions','archived_sessions']) rollouts.push(...await files(join(home,d),/\.jsonl(?:\.zst)?$/,diagnostics));
+  diagnostics.historyFiles=rollouts.length;
+  for(const file of [...states,...rollouts]) {
+    const key=hash(file),prev=old[key],run=file.endsWith('state.json');
+    try {
+      const {ino,size,mtimeMs}=await stat(file);
+      let value;
+      if(prev && prev.ino===ino && prev.size===size && prev.mtimeMs===mtimeMs) {
+        value=prev.value;diagnostics.cached++;
+      } else {
+        diagnostics.processed++;
+        value=run?runMetrics(JSON.parse(await readFile(file,'utf8')),project):
+          await adapter.read(file,root,prev?.ino===ino&&prev.size<size?prev.value:null,size);
+      }
+      entries[key]={ino,size,mtimeMs,value};
+      const r=run?value:adapter.record(value,project);
+      if(!r?.session) {
+        if(!value.skip) diagnostics.unreadable++;
+        continue;
+      }
+      const identity=r.source+':'+r.session;
+      if(records.has(identity)) {
+        diagnostics.duplicates++;
+        if((records.get(identity).total??-1)>=(r.total??-1)) continue;
+      }
+      records.set(identity,r);
+    } catch {diagnostics.unreadable++;}
+  }
+  try {await mkdir(cache,{recursive:true,mode:0o700});await atomicJson(path,entries);}
+  catch {diagnostics.cacheUnavailable=true;}
+  return {records:[...records.values()],diagnostics};
+}
+
+function distribution(a) {
+  const values=a.filter(valid).sort((a,b)=>a-b),n=values.length;
+  return {known:n,sum:sum(values),mean:n?sum(values)/n:null,
+    median:n?(values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2:null};
+}
+function summary(rows) {
+  const accepted=rows.filter(r=>r.accepted===true);
+  const known=rows.filter(r=>r.accepted!=null);
+  const finished=rows.filter(r=>['ready','failed','blocked'].includes(r.status));
+  const first=known.filter(r=>r.firstPass!=null);
+  const cost=sum(rows.map(r=>r.total));
+  return {n:rows.length,linked:rows.filter(r=>r.task).length,partial:rows.filter(r=>r.partial).length,
+    tokens:distribution(rows.map(r=>r.total)),timeMs:distribution(rows.map(r=>r.durationMs)),
+    interventions:sum(rows.map(r=>r.followups)),blocks:sum(rows.map(r=>r.blocks)),
+    blockedOutcomes:finished.filter(r=>r.status==='blocked').length,
+    successful:finished.filter(r=>r.status==='ready').length,outcomes:finished.length,
+    successRate:finished.length?finished.filter(r=>r.status==='ready').length/finished.length:null,
+    accepted:accepted.length,acceptanceKnown:known.length,firstPassKnown:first.length,
+    firstPassRate:first.length?first.filter(r=>r.firstPass).length/first.length:null,
+    tokensPerAccepted:cost!=null && accepted.length && known.length===rows.length && rows.every(r=>r.task&&!r.partial)
+      ?cost/accepted.length:null};
+}
+
+// Task links and owner judgements are explicit. A project, a title or a
+// successful turn alone never establishes identity or user acceptance.
+export function analyze(records,{labels={},period,compare=false,now=Date.now()}={}) {
+  if(period && !/^[1-9]\d{0,4}d$/.test(period)) throw Error('Expected --period 30d');
+  const groups=new Map();
+  for(const r of records) {
+    const label=labels[r.source+':'+r.session]||{};
+    const task=id(label.task)||r.task;
+    const key=JSON.stringify([r.project,task||r.session,task?null:r.source]);
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push({...r,task,followups:valid(label.followups)?label.followups:r.followups,pair:r.pair||id(label.pair),complexity:['low','medium','high','critical'].includes(label.complexity)?label.complexity:r.complexity,
+      accepted:typeof label.accepted==='boolean'?label.accepted:r.accepted,
+      firstPass:typeof label.firstPass==='boolean'?label.firstPass:r.firstPass,
+      status:['ready','failed','blocked'].includes(label.status)?label.status:r.status});
+  }
+  const tasks=[];
+  for(const list of groups.values()) {
+    list.sort((a,b)=>String(a.start).localeCompare(String(b.start)));
+    const last=list.at(-1);
+    if(period && (!last.start || Date.parse(last.start)<now-Number(period.slice(0,-1))*86400000)) continue;
+    const t={...last,sessions:list.map(r=>r.session),attempts:list.length,
+      attribution:last.task?'linked':'uncertain',partial:list.some(r=>r.partial)};
+    for(const k of fields) t[k]=sum(list.map(r=>r[k]));
+    for(const k of ['mode','model','effort','source','complexity']) t[k]=single([...new Set(list.map(r=>r[k]))]);
+    for(const k of ['selected','used']) t[k]=list.every(r=>r[k]!=null)?unique(list.flatMap(r=>r[k])):null;
+    if(list.length>1) t.firstPass=false;
+    if(t.accepted===false) t.firstPass=false;
+    if(t.accepted==null) t.firstPass=null;
+    if(t.accepted===true && (t.retries>0 || t.followups>0 || t.blocks>0)) t.firstPass=false;
+    if(list.length>1 && !list.every(r=>valid(labels[r.source+':'+r.session]?.followups))) t.followups=null;
+    tasks.push(tokens(t));
+  }
+  const cohorts=[];
+  const dims=compare?['project','mode','model','effort','complexity']:['project','mode'];
+  for(const list of Object.values(Object.groupBy(tasks,r=>JSON.stringify(dims.map(k=>r[k]))))) {
+    cohorts.push({...Object.fromEntries(dims.map(k=>[k,list[0][k]])),...summary(list)});
+  }
+  const pairs=[];
+  if(compare) for(const [pair,arms] of Object.entries(Object.groupBy(tasks.filter(r=>r.pair),r=>r.pair))) {
+    const base=arms.find(r=>r.mode==='Codex'),candidate=arms.find(r=>['Direct','Standard','Full'].includes(r.mode));
+    if(arms.length===2 && base?.total && candidate?.total && base.project===candidate.project && base.model && base.model!=='mixed' && base.model===candidate.model && base.effort && base.effort!=='mixed' && base.effort===candidate.effort && !base.partial && !candidate.partial)
+      pairs.push({pair,mode:candidate.mode,baseline:base.total,candidate:candidate.total,delta:candidate.total-base.total,
+        overheadPercent:Number(((candidate.total/base.total-1)*100).toFixed(2)),
+        identical:base.digest&&candidate.digest?base.digest===candidate.digest:null});
+  }
+  return {period:period||'all',comparison:'descriptive',summary:summary(tasks),cohorts,pairs,tasks};
+}
+
+export async function checkoutRecords() {
+  const data=JSON.parse(await readFile(new URL('../docs/checkout-pilot.json',import.meta.url),'utf8'));
+  return data.map(r=>tokens({...empty(),project:'checkout',pair:'checkout-ui',task:r.session,
+    source:r.mode==='Codex'?'codex':'orchestrator',model:'gpt-6-luna',effort:'low',complexity:null,
+    status:'ready',accepted:null,firstPass:null,selected:null,used:null,partial:false,
+    calls:1,followups:0,failed:0,...r,total:r.input+r.output}));
+}
+
+export function printStats(result) {
+  const fmt=n=>n==null?'unknown':Number(n.toFixed(2));
+  const lines=['Execution Analytics · '+result.period+' · descriptive, not evidence of savings'];
+  for(const r of result.cohorts) lines.push([
+    [r.project,r.mode||'unknown',...('model' in r?[r.model||'unknown',r.effort||'unknown',r.complexity||'unknown']:[])].join(' / '),
+    'n='+r.n+' linked='+r.linked+' partial='+r.partial,
+    'tokens mean/median '+fmt(r.tokens.mean)+'/'+fmt(r.tokens.median)+' ('+r.tokens.known+'/'+r.n+')',
+    'ms mean/median '+fmt(r.timeMs.mean)+'/'+fmt(r.timeMs.median)+' ('+r.timeMs.known+'/'+r.n+')',
+    'ready '+(r.outcomes?r.successful+'/'+r.outcomes:'unknown'),'accepted '+(r.acceptanceKnown?r.accepted+'/'+r.acceptanceKnown:'unknown'),
+    'tokens/accepted '+fmt(r.tokensPerAccepted),'first pass '+fmt(r.firstPassRate),
+    'follow-ups '+fmt(r.interventions),'blocks '+fmt(r.blocks)+' (blocked outcomes '+r.blockedOutcomes+')'
+  ].join(' · '));
+  for(const p of result.pairs) lines.push('Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical);
+  if(!result.tasks.length) lines.push('No matching records');
+  if(result.tasks.some(r=>!r.task)) lines.push('Unlinked runs/sessions are observations, not confirmed tasks.');
+  if(result.diagnostics) lines.push('History files '+result.diagnostics.historyFiles+' · unreadable '+result.diagnostics.unreadable+
+    ' · cached '+result.diagnostics.cached+(result.diagnostics.cacheUnavailable?' · cache unavailable':''));
+  return lines.join('\n');
+}

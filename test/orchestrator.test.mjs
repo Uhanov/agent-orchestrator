@@ -872,3 +872,26 @@ test('configured Checkout gate reuses only unchanged local evidence',async()=>{
   appendFileSync(script,'\nvoid Date.now();\n');
   assert.deepEqual(await run(gate),[2,false]);
 });
+
+test('stats automatically includes new runs and updates a resumed run in place',async()=>{
+  const {collect,analyze}=await import('../src/analytics.mjs');
+  const p=await setup('review-outage');
+  const stats=async()=>analyze((await collect(p.root,{home:join(root,'empty-history'),cache:join(root,'stats-cache')})).records);
+  assert.equal((await stats()).tasks.length,0);
+  const blocked=await startRun(p,'Fix feature');
+  const before=await stats();
+  assert.equal(before.tasks[0].blocks,1);
+  const ready=await resumeRun(p,blocked.id,'provider restored');
+  const after=await stats();
+  assert.equal(after.tasks.length,1);
+  const [record]=after.tasks;
+  assert.equal(record.mode,'Full');
+  assert.equal(record.status,'ready');
+  assert.equal(record.accepted,null);
+  assert.equal(record.recoveries,1);
+  assert.equal(record.blocks,1);
+  assert.equal(record.calls,ready.agentCalls);
+  assert.equal(record.total,ready.reportedTokens);
+  assert.ok(record.verificationMs>0);
+  assert.deepEqual(await stats(),after);
+});

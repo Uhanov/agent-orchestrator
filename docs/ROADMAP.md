@@ -208,3 +208,10 @@ The configured stage-both cart-ui-acceptance gate had no cache opt-in. Receipts 
 The fake-agent Checkout fixture reproduced two executions of the configured gate against the same candidate. Configured and discovered checks now share receipt validation. The unchanged checker ran once and final acceptance reused its successful receipt. Editing the external checker on the same Git tree, explicitly disabling reuse or reading the clock each required a fresh execution.
 
 The live pilot confirmed Direct functionality. The duplicate-check correction was verified locally only. Standard and Full have no live acceptance result. Token savings need further practical measurements across tasks.
+
+### Execution Analytics — local measurement available
+
+- `autodev stats` imports local Orchestrator run state and Codex session history incrementally. Configuration, routing and verification decisions remain independent of analytics. Local owner labels can link corrections, record acceptance and identify matched pairs. No agent evaluates task complexity.
+- Archived Checkout reproduction with `autodev stats --checkout --compare` gives 52,951 versus 57,245 total tokens (+8.11%), 8,135 versus 14,572 uncached input tokens, one invocation each and equal result hashes. This is the original pair, not a second pilot. It does not show savings.
+- The December 30 read-only Goal Breaker sample had 14 blocked run snapshots. Thirteen reported known totals (sum 1,460,686, median 38,181). Their execution modes were unavailable. Three Codex sessions lacked reliable task attribution, including two large mixed-model histories. Repeat import preserved sample sizes. No paired task cost or owner acceptance rate can be inferred.
+- Next evidence needed: separate goals, matched inputs, owner acceptance and complete follow-up records across realistic tasks. Keep Standard and Full live acceptance open. Compare cost per accepted task including failed attempts before considering any routing changes.

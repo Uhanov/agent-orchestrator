@@ -1,0 +1,24 @@
+[
+  {
+    "mode": "Codex",
+    "session": "01a2c612-1ab2-7691-8c22-067544da0f5a",
+    "start": "2026-12-30",
+    "input": 52568,
+    "cached": 44433,
+    "output": 383,
+    "durationMs": 14120,
+    "passed": 1,
+    "digest": "7999dc5e76df79ee52cf88adee006aa88110966728646865d28a87b84a48ccc9"
+  },
+  {
+    "mode": "Direct",
+    "session": "20261230084114-d4f50d43",
+    "start": "2026-12-30",
+    "input": 56795,
+    "cached": 42223,
+    "output": 450,
+    "durationMs": 19520,
+    "passed": 2,
+    "digest": "7999dc5e76df79ee52cf88adee006aa88110966728646865d28a87b84a48ccc9"
+  }
+]
