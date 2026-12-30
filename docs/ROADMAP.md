@@ -164,7 +164,7 @@ Use the [cart protocol](../test/fixtures/reliability/README.md) with an approved
 ## Optional Agent Skills integration
 Stage 4 supports project-native discovery and a bounded optional Uhanov/agent-skills registry. Keep both projects independent. Provider-specific usage confirmation, real-world relevance and revision pinning remain subject to field validation.
 
-### 6. Real-World Acceptance — Direct passed Checkout, duplicate gate remains
+### 6. Real-World Acceptance — Direct Checkout accepted
 
 - Full local acceptance passed once: `npm test` 149/149 and `npm run check`.
 - The two cart copies used for the December 30 pilot were clean and identical at `b282005c25752989295daa56b63ee8d6483d923f`.
@@ -201,4 +201,10 @@ Run `20261230084114-d4f50d43` used the unchanged Checkout task and the same isol
 
 Total increased by 4,294 (+8.1%), below 58,246 and within the separate 60,000 budget. Uncached input rose by 6,437. The Direct prompt measured 4,726 bytes before adapter framing versus a 314-byte task file. The adapter took 18.148 s, leaving about 1.37 s outside it. Baseline timing excludes its independent check. Cache variation and model behavior prevent attributing the entire difference to orchestration.
 
-The configured stage-both cart-ui-acceptance gate had no cache opt-in. Receipts 1 and 2 show identical commands on tree c09d9ede. The no-repeat criterion remains unmet even though dynamic gate reuse passed locally. This single pair establishes functional success for Checkout only. Standard and Full remain unverified in live use.
+The configured stage-both cart-ui-acceptance gate had no cache opt-in. Receipts 1 and 2 show identical commands on tree c09d9ede. The live run missed the no-repeat criterion even though dynamic gate reuse passed locally. This single pair establishes functional success for Checkout only. Standard and Full remain unverified in live use.
+
+#### Stage 6 closure — local verification
+
+The fake-agent Checkout fixture reproduced two executions of the configured gate against the same candidate. Configured and discovered checks now share receipt validation. The unchanged checker ran once and final acceptance reused its successful receipt. Editing the external checker on the same Git tree, explicitly disabling reuse or reading the clock each required a fresh execution.
+
+The live pilot confirmed Direct functionality. The duplicate-check correction was verified locally only. Standard and Full have no live acceptance result. Token savings need further practical measurements across tasks.

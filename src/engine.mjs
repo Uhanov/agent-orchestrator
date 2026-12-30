@@ -3,13 +3,13 @@ import { affectedTests, focusedGates, discoverImpact, applyImpact, limitsFor, fo
 import { event, safeText } from './presentation.mjs';
 import { modelFor } from './providers.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, stat, readFile, realpath } from 'node:fs/promises';
 import { recoverableProviderPause } from './providerPause.mjs';
 import {
   inspectWorkspace, createCandidateRoot, addCandidate, checkCandidateIdentity,
   checkRoleAccess, checkTrackedFiles, checkProvider, WorkspaceError
 } from './workspace.mjs';
-import { join } from 'node:path';
+import { join, resolve, delimiter } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { execute, git, passed } from './process.mjs';
@@ -32,6 +32,53 @@ const fingerprintOf = value => createHash('sha256').update(JSON.stringify(value)
 const now = () => new Date().toISOString();
 const clean = async cwd => (await git(cwd, 'status', '--porcelain', '--untracked-files=normal')).length === 0;
 const zeroPaths = data => data.split('\0').filter(Boolean);
+
+// A receipt is local to this run and candidate. The tree covers tracked
+// inputs, but not a checker supplied by absolute path outside the project.
+async function gateReceiptKey(gate, tree, cwd, env, verification) {
+  if (!tree || gate.cache===false || gate.runtime || gate.browserQa || gate.artifacts ||
+      !['unit','command'].includes(gate.scope)) return null;
+  const [bin,...args]=gate.argv;
+  const inputs=[];
+  const externalRead=/(?:readFile(?:Sync)?|open|existsSync|statSync)\s*\(\s*['"](?:\/|\.\.\/)/;
+  const volatile=/\b(?:https?:\/\/|fetch\s*\(|WebSocket|Date\s*[.(]|Math\.random|process\.env|child_process|node:(?:net|http|https|dns|tls)|curl|wget|docker|kubectl|playwright|cypress|psql|redis-cli|localhost|XMLHttpRequest|performance\.now|randomUUID|os\.tmpdir|requests\.|urllib|socket\.|time\.time)/i;
+  if (volatile.test(bin) || args.some(arg=>volatile.test(arg) || externalRead.test(arg))) return null;
+  try {
+    let executable;
+    for (const dir of bin.includes('/') ? ['.'] : (env.PATH || '').split(delimiter)) {
+      const file=resolve(cwd,dir,bin);
+      try {
+        const info=await stat(file);
+        if (info.isFile() && (info.mode & 0o111)) {
+          executable=[await realpath(file),info.ino,info.size,info.ctimeMs];
+          break;
+        }
+      } catch { /* continue PATH lookup */ }
+    }
+    if (!executable) return null;
+    inputs.push(executable);
+    const node=executable[0]===process.execPath;
+    const script=node && !args[0]?.startsWith('-') && /\.[cm]?js$/.test(args[0]);
+    const inline=node && ['-e','--eval'].includes(args[0]);
+    const focused=node && args[0]==='--test' && args.slice(1).some(arg=>/\.[cm]?js$/.test(arg));
+    if (node && !script && !inline && !focused) return null;
+    if (!node && !gate.dynamic && !gate.cache) return null;
+    if (node && (env.NODE_OPTIONS || env.NODE_PATH)) return null;
+    for (const [i,arg] of args.entries()) {
+      if (inline && i===1) continue;
+      if (!(script && i===0) && !/[/\\]|\.[\w-]+$/.test(arg)) continue;
+      const file=resolve(cwd,arg);
+      const info=await stat(file);
+      if (!info.isFile() || info.size>2*1024*1024) return null;
+      const content=await readFile(file);
+      const source=content.toString();
+      if (volatile.test(source) || externalRead.test(source)) return null;
+      if (!file.startsWith(cwd+'/') && /(?:from\s*|require\s*\(|import\s*\()\s*['"](?!node:)/.test(source)) return null;
+      inputs.push([await realpath(file),createHash('sha256').update(content).digest('hex')]);
+    }
+    return fingerprintOf([tree,cwd,gate,verification?.selectedProfile,inputs,Object.keys(env).sort().map(k=>[k,env[k]])]);
+  } catch { return null; } // Unresolved inputs require a fresh execution.
+}
 
 export async function changedPaths(cwd, base = 'HEAD') {
   return [...new Set([...zeroPaths(await git(cwd, 'diff', '--name-only', '--no-renames', '-z', base, '--')), ...zeroPaths(await git(cwd, 'ls-files', '--others', '--exclude-standard', '-z'))])];
@@ -263,11 +310,12 @@ function session(project, state, onEvent) {
     try {
       for (const gate of list) {
         const {argv,id,scope} = Array.isArray(gate) ? {argv:gate} : gate;
-        const key = fingerprintOf([tree,gate]);
         const pending = state.pending?.stage===kind && state.pending.tree===tree ? state.pending : null;
-        const receiptKey=fingerprintOf(gate);
-        const reusable = gate.dynamic || (gate.cache && verification?.policy !== 'legacy-mandatory' && !gate.runtime);
-        const cached = pending?.passed[receiptKey] || ((reusable || (kind==='task' && gate.cache)) && state.gateCache[key]);
+        const key = ['task','final'].includes(kind)
+          ? await gateReceiptKey(gate,tree,workspace.worktree,env,verification) : null;
+        const reusable = key && (gate.dynamic || (gate.stage && verification?.policy !== 'legacy-mandatory') ||
+          (kind==='task' && gate.cache));
+        const cached = key && (pending?.passed[key] || (reusable && state.gateCache[key]));
         if (cached) {
           await assertSnapshot(workspace, tree);
           results.push({...cached, reused:true});
@@ -295,8 +343,10 @@ function session(project, state, onEvent) {
         if (tree && !gate.runtime) assert(![126,127].includes(result.code) && result.code!==75 && result.code!==null && !result.timedOut && !result.interrupted && !result.overflow,
           'Verification infrastructure unavailable or interrupted: '+id+' (check log '+seq+').');
         results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
-        if (pending && passed(result) && !gate.runtime && ['unit','command'].includes(scope)) pending.passed[receiptKey]=results.at(-1);
-        if (passed(result) && (reusable || (kind==='task' && gate.cache))) state.gateCache[key]=results.at(-1);
+        if (key && passed(result) && key===await gateReceiptKey(gate,tree,workspace.worktree,env,verification)) {
+          if (pending) pending.passed[key]=results.at(-1);
+          if (reusable) state.gateCache[key]=results.at(-1);
+        }
         await save();
         if (!passed(result) && kind!=='baseline') break;
       }

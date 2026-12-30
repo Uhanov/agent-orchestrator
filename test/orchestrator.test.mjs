@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { appendFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
@@ -604,10 +605,11 @@ test('targeted-only implementation without a matching unit test stops at mandato
   assert.match(renderReport(state),/No focused unit test selected/);
 });
 
-async function cartRun(id, {full=false,skills=false,goal,rule='',models,alreadyGreen=false}={}) {
+async function cartRun(id, {full=false,skills=false,goal,rule='',models,alreadyGreen=false,gate,onPhase}={}) {
   const cases=await readJson(join(reliability,'tasks.json'));
   const p=await setup('route-'+id,(c,detected)=>({
     ...(id==='css'?{...detected,codex:c.codex}:{...c,verification:{mode:'adaptive'},checks:{task:[],final:[['node','--test']]}}),
+    ...(gate?{verification:{mode:'targeted'},quality:{gates:[gate]}}:{}),
     ...(models?{resources:{models}}:{})}),async root=>{
       if(id==='css') await writeFile(join(root,'package.json'),JSON.stringify({scripts:{test:'node --test'}}));
     });
@@ -620,7 +622,7 @@ async function cartRun(id, {full=false,skills=false,goal,rule='',models,alreadyG
     await writeFile(join(dir,'registry/skills.json'),JSON.stringify({version:1,skills:[{id:'frontend-design',keywords:['css'],path:'skills/frontend-design/SKILL.md'}]}));
     await writeFile(join(dir,'skills/frontend-design/SKILL.md'),'fixture layout advice');
   }
-  if (id!=='css') {
+  if (id!=='css' && !gate) {
     const target={ui:'cart',logic:'prices',modules:'receipt'}[id];
     const testCode={
       ui:"import {renderCart} from './cart.mjs'; assert.match(renderCart([]),/<button disabled>/); assert.match(renderCart([{cents:100}]),/<button>/);",
@@ -632,7 +634,7 @@ async function cartRun(id, {full=false,skills=false,goal,rule='',models,alreadyG
   await git(p.root,'add','-A');
   await git(p.root,'commit','-m','cart');
   const events=[];
-  const state=await startRun(await openProject(p.root),goal || (id==='css'?'Change padding to 16px in cart.css':cases[id]),{},{onEvent:e=>events.push(e)});
+  const state=await startRun(await openProject(p.root),goal || (id==='css'?'Change padding to 16px in cart.css':cases[id]),{},{onEvent:e=>{events.push(e);if(e.type==='phase.started') onPhase?.(e.state.phase);}});
   const stats={calls:state.agentCalls,bytes:state.agentUsage?.reduce((n,c)=>n+c.promptBytes,0),phases:events.filter(e=>e.type==='phase.started').length};
   console.log(id,state.execution?.mode,stats);
   return {state,events,stats};
@@ -826,8 +828,10 @@ test('checkpoint rechecks corrected task gate after final permitted implementati
   assert.equal(next.gateHistory[1].checks[0].reused,undefined);
 });
 
+const checkoutGoal="Replace \"<button>Checkout</button>\" with \"<button${items.length===0?' disabled':''}>Checkout</button>\" in cart.mjs. Empty carts must render a disabled Checkout button. Carts with items must render an enabled Checkout button. Change only cart.mjs, use no dependencies, and do not commit. Stop after implementation.";
+
 test('Checkout pilot preserves owner limits and verified uncommitted edits',async()=>{
-  const goal="Replace \"<button>Checkout</button>\" with \"<button${items.length===0?' disabled':''}>Checkout</button>\" in cart.mjs. Empty carts must render a disabled Checkout button. Carts with items must render an enabled Checkout button. Change only cart.mjs, use no dependencies, and do not commit. Stop after implementation.";
+  const goal=checkoutGoal;
   const {state,events}=await cartRun('ui',{goal});
   assert.equal(state.execution.mode,'Direct');
   assert.equal(state.status,'ready',state.question);
@@ -844,4 +848,27 @@ test('Checkout pilot preserves owner limits and verified uncommitted edits',asyn
     assert.equal(route(goal+' Do not '+action+'. Do not run the full regression suite. Do not push.'),'Direct');
     assert.equal(route(goal+' Do not push and '+action+'.'),'Full');
   }
+});
+
+
+test('configured Checkout gate reuses only unchanged local evidence',async()=>{
+  const script=join(root,'check.mjs');
+  await cp(join(reliability,'check.mjs'),script);
+  const gate={id:'cart-ui-acceptance',argv:['node',script,'ui'],scope:'unit',stage:'both',profile:'targeted',paths:['cart.mjs']};
+  const run=async (definition,onPhase)=>{
+    const {state}=await cartRun('ui',{goal:checkoutGoal,gate:definition,onPhase});
+    assert.equal(state.status,'ready',state.question);
+    assert.deepEqual(state.agentUsage.map(c=>c.role),['developer']);
+    const [task,final]=state.gateHistory;
+    assert.equal(task.tree,final.tree);
+    assert.ok(task.checks[0].passed && final.checks[0].passed);
+    return [state.commandCount,final.checks[0].reused===true];
+  };
+  assert.deepEqual(await run(gate),[1,true]);
+  assert.deepEqual(await run(gate,phase=>{
+    if(phase==='final') appendFileSync(script,'\n// revised assertion file\n');
+  }),[2,false]);
+  assert.deepEqual(await run({...gate,cache:false}),[2,false]);
+  appendFileSync(script,'\nvoid Date.now();\n');
+  assert.deepEqual(await run(gate),[2,false]);
 });
