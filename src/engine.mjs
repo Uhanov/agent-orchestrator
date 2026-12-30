@@ -2,6 +2,7 @@ import { normalizeRequirements } from './contracts.mjs';
 import { affectedTests, focusedGates, discoverImpact, applyImpact, limitsFor, forbidden } from './impact.mjs';
 import { event, safeText } from './presentation.mjs';
 import { modelFor } from './providers.mjs';
+import { admission } from './guardian.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
 import { mkdir, stat, readFile, realpath } from 'node:fs/promises';
 import { recoverableProviderPause } from './providerPause.mjs';
@@ -159,9 +160,8 @@ function session(project, state, onEvent) {
   const remaining = () => new Date(state.deadlineAt).getTime() - Date.now();
   const resources=resourceConfig(state.config.resources);
   function budget() {
-    assert(!state.resources?.stop,state.resources?.stop);
-    assert(remaining() > 0, 'Run time budget exhausted.');
-    assert((state.budgetTokens ?? state.reportedTokens) < state.config.limits.maxReportedTokens, 'Reported token budget reached.');
+    const denied=admission(state,remaining());
+    assert(!denied,denied);
   }
   async function invoke(role,params,cwd,n) {
     let config=state.config, telemetry, prompt;
@@ -213,7 +213,7 @@ function session(project, state, onEvent) {
     const charged = budgetTokens(res.usage,res.usageDetails,config.tokenBudget);
     const outcome = res.error || !res.usage.known ? 'Failed' : res.value?.status==='blocked'||res.value?.verdict==='blocked'||res.value?.action==='blocked' ? 'Blocked' : 'Completed';
     const used=specialist.skills.filter(s=>res.skillsUsed?.includes(s.id)).map(s=>s.id);
-    res.accounting = {n,role,...(res.timedOut?{timedOut:true}:{}),promptBytes:Buffer.byteLength(prompt),...(used.length?{skillsUsed:used}:{}),...(specialist.skills.length?{skillsSupplied:specialist.skills}:{}),...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
+    res.accounting = {n,role,commandStats:res.commandStats,...(res.timedOut?{timedOut:true}:{}),promptBytes:Buffer.byteLength(prompt),...(used.length?{skillsUsed:used}:{}),...(specialist.skills.length?{skillsSupplied:specialist.skills}:{}),...(role==='reviewer'&&res.value?.verdict?{verdict:res.value.verdict}:{}),model:model===null?null:safeText(model),outcome,elapsedMs:Math.max(1,Date.now()-started),reportedTokens:res.usage.tokens,budgetTokens:charged,known:res.usage.known,toolCalls:res.toolCalls ?? null,...res.usageDetails};
     if(telemetry) res.telemetry={...telemetry,elapsedMs:Math.max(1,Date.now()-started),tokens:charged,known:res.usage.known,...(res.usageDetails?{usageDetails:res.usageDetails}:{})};
     return res;
   }
@@ -356,7 +356,7 @@ function session(project, state, onEvent) {
         }
         if (tree && !gate.runtime) assert(![126,127].includes(result.code) && result.code!==75 && result.code!==null && !result.timedOut && !result.interrupted && !result.overflow,
           'Verification infrastructure unavailable or interrupted: '+id+' (check log '+seq+').');
-        results.push({ id, scope, tree, seq, argv, passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
+        results.push({ id, scope, tree, seq, argv, ...(key?{inputKey:key}:{}), passed: passed(result), code: result.code, timedOut: result.timedOut, ...(result.runtime ? {runtime:result.runtime} : {}), output: (result.stdout + '\n' + result.stderr).slice(-6000) });
         if (key && passed(result) && key===await gateReceiptKey(gate,tree,workspace.worktree,env,verification)) {
           if (pending) pending.passed[key]=results.at(-1);
           if (reusable) state.gateCache[key]=results.at(-1);

@@ -1,3 +1,4 @@
+import {managedSummary} from './guardian.mjs';
 import { usageTotals } from './tokenUsage.mjs';
 import { basename } from 'node:path';
 
@@ -82,6 +83,7 @@ export function snapshot(project, s, at = new Date().toISOString()) {
     ...(s.execution?.noCommit ? {uncommitted:true} : {}),
     commits:[...new Set(s.completed.filter(c=>!c.noChanges && c.commit).map(c=>c.commit))],
     files:s.presentationFiles?.map(safeText) ?? null,filesScope:s.status==='ready'?'final-diff':'last-recorded-candidate-paths',
+    guardian:managedSummary(s),
     resourceAlerts:s.resources?.alerts.map(a=>({kind:safeText(a.kind),call:a.call})) ?? [],
     resourceStopped:!!s.resources?.stop,
     incidents:(s.incidents || []).map(i=>({kind:safeText(i.kind),resolved:!!i.resolvedBy})),
@@ -97,6 +99,7 @@ export function renderSummary(s, markdown = true) {
   const text = markdown ? md : safeText;
   const lines = [markdown?'## Agent Orchestrator':'Agent Orchestrator', `${s.status} · ${text(s.project)} · ${text(s.goal)}`, `Phase: ${s.phase} | Tasks: ${s.progress.completed}/${s.progress.total ?? '?'} | Profile: ${s.profile ?? 'pending'}`,
     `Calls: ${s.agentCalls} | Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls}) | Budget charged: ${s.budgetTokens}/${s.tokenLimit} | Remaining: ${s.remainingBudget ?? 'unknown'} | Retries: ${s.retries ?? 'unknown'}`];
+  if(s.guardian) lines.push(formatGuardian(s.guardian,s.runId));
   if(s.usage?.input!=null) lines.push('Provider input '+s.usage.input+' (cached '+(s.usage.cached??'unknown')+') · output '+(s.usage.output??'unknown'));
   if(s.execution) {
     lines.push('Mode: '+text(s.execution.mode));
@@ -128,6 +131,7 @@ export function renderSummary(s, markdown = true) {
 }
 export function presenter(format, write = console.log, {tty = false} = {}) {
   const events = [];
+  const warned=new Set();
   function emit(e) {
     if(format==='json') { events.push(e); return; }
     if(format==='jsonl') { write(JSON.stringify(e)); return; }
@@ -147,6 +151,11 @@ export function presenter(format, write = console.log, {tty = false} = {}) {
     }
     if(e.type==='budget.updated') {
       write(`Budget · ${e.state.budgetTokens}/${e.state.tokenLimit} · remaining ${e.state.remainingBudget??'unknown'} · reported ${e.state.reportedTokens} tokens · unknown calls ${e.state.unknownUsageCalls}`);
+      const g=e.state.guardian;
+      if(g?.reason && !warned.has(e.runId+g.reason)) {
+        warned.add(e.runId+g.reason);
+        write(formatGuardian(g,e.runId));
+      }
       if(e.state.resourceAlerts.length) write('Resource alerts: '+e.state.resourceAlerts.map(a=>safeText(a.kind)).join(', '));
       return;
     }
@@ -164,6 +173,19 @@ export function formatCapabilities(report) {
   return [
     `Client: ${scope.client??'unknown'} · ${scope.surface} ${scope.observation} · separate Codex CLI ${cli.version??cli.status}`,
     `Observed: ${list('observe')} · chat control: ${list('control')}`,
+    ...(report.guardian?[formatGuardian(report.guardian,scope.session,report.usage)]:[]),
     `Managed alternatives (preflight required): ${list('managed')}`
   ];
+}
+
+export function formatGuardian(g,session,usage) {
+  const fmt=n=>n??'unknown';
+  return [`Guardian · ${g.mode} · ${fmt(session)}`,g.progress,
+    g.durationMs!=null?Math.round(g.durationMs/1000)+'s':null,
+    usage?`session tokens ${fmt(usage.total)} (in ${fmt(usage.input)}, cached ${fmt(usage.cached)}, uncached ${fmt(usage.uncached)}, out ${fmt(usage.output)})`:null,
+    g.raw!=null?'raw '+g.raw:null,'remaining '+fmt(g.remaining),
+    g.plannerRisk?'planner '+g.plannerRisk:null,g.rechecks?'rechecks '+g.rechecks:null,
+    g.repetitions?'repeats '+g.repetitions:null,
+    g.reason && g.notify!==false?`${g.level} · ${g.reason} → ${g.action}`:null
+  ].filter(Boolean).join(' · ');
 }

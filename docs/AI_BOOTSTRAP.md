@@ -10,6 +10,8 @@ For passive measurement, start `node /path/to/agent-orchestrator/src/cli.mjs obs
 
 Use `doctor --format json` when you need the capability matrix. Keep separate CLI commands distinct from the open chat. Never infer control from observed events, launch a fallback from discovery or treat unknown evidence as permission. Keep concurrent chats separate by session ID. Limited observation reconciles recent files automatically and can miss older chats. No per-request Doctor call is needed.
 
+[Resource Guardian](../README.md#resource-guardian-and-context) is automatic. Relay a new notice once with the evidence and suggested action. Respect `guardian.notify` in JSONL. Keep session, turn and managed usage separate. Do not message the model, kill a process or restart a task in response to a passive warning. Check existing receipts before repeating any work. A slow tool is not proof of a hang. For a managed block, identify the retained candidate and required owner action. Keep technical completion, verification and user acceptance separate.
+
 The observer cannot enforce mandatory controls. Preserve project requirements for independent evidence and managed execution. The following prompt explicitly requests a separate managed job. Complexity alone does not authorize one.
 
 ## Reusable setup prompt

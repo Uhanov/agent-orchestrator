@@ -1,3 +1,4 @@
+import {passiveSummary} from './guardian.mjs';
 import { watch } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, sep, basename, dirname } from 'node:path';
@@ -21,11 +22,12 @@ export async function observe(project,{
   const started=performance.now(), initialCPU=process.cpuUsage();
   const root=await realpath(project);
   const counters={sourceReads:0,sourceBytes:0,cacheReads:0,cacheWrites:0,cacheBytesWritten:0,metadataChecks:0};
+  const notices=new Map(), deadlines=new Map();
   const states=new Map(), dirty=new Set();
   const local=new Map(), active=new Map(), recent=new Map();
   let directoryDenied=false;
   let dir,watcher,timer,recovery,current,scope=once?'snapshot':'unavailable',closed=false,chain=Promise.resolve();
-  function report(status,record=null,begin=started,cpu=initialCPU,storage=null) {
+  function report(status,record=null,begin=started,cpu=initialCPU,storage=null,clock=false) {
     const used=process.cpuUsage(cpu);
     const value=states.get(current)?.value;
     const signals=[];
@@ -35,7 +37,25 @@ export async function observe(project,{
       for(const type of value.signals||[]) signals.push(({exec_command_end:'tools',mcp_tool_call_end:'mcp',
         collab_agent_spawn_end:'subagents',plan_update:'planning'})[type]);
     }
-    emit({signals,liveUpdate:!!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
+    const guardian=passiveSummary(record?value:null,Date.now());
+    if(!once && record && !clock) {
+      clearTimeout(deadlines.get(current));
+      deadlines.delete(current);
+      const g=value.guard;
+      if(g?.lastFailed && guardian.progress==='waiting for tool' && g.lastActivity!=null) {
+        const file=current;
+        deadlines.set(file,setTimeout(()=>{
+          deadlines.delete(file);
+          if(closed || states.get(file)?.value!==value) return;
+          current=file;
+          report(status,record,performance.now(),process.cpuUsage(),storage,true);
+        },Math.min(60001,Math.max(1,g.lastActivity+60001-Date.now()))));
+      }
+    }
+    const key=JSON.stringify([guardian.turn,guardian.reason]);
+    guardian.notify=!!guardian.reason && notices.get(record?.session)!==key;
+    if(record) notices.set(record.session,key);
+    emit({guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
       sessionUsage:record?{input:record.input,cached:record.cached,uncached:record.uncached,output:record.output,total:record.total}:null,
       partial:record?.partial??true,storage,overhead:{agentCalls:0,promptBytes:0,checks:0,worktrees:0,
         cpuMs:(used.user+used.system)/1000,elapsedMs:performance.now()-begin,rssBytes:process.memoryUsage.rss(),
@@ -48,7 +68,7 @@ export async function observe(project,{
     const info=await lstat(file);
     if(!info.isFile() || !info.size || !inside(dir,await realpath(file))) return false;
     const key=createHash('sha256').update(JSON.stringify([root,file])).digest('hex');
-    const target=join(cache,'observe-v2',key+'.json');
+    const target=join(cache,'observe-v3',key+'.json');
     let prev=states.get(file);
     if(!prev) {
       counters.cacheReads++;
@@ -81,7 +101,7 @@ export async function observe(project,{
     const cacheRoot=await realpath(cache).catch(()=>resolve(cache));
     if(!same && !inside(root,cacheRoot) && !inside(resolve(home),cacheRoot)) {
       try {
-        await mkdir(join(cache,'observe-v2'),{recursive:true,mode:0o700});
+        await mkdir(join(cache,'observe-v3'),{recursive:true,mode:0o700});
         await atomicJson(target,entry);
         counters.cacheWrites++;
         counters.cacheBytesWritten+=Buffer.byteLength(JSON.stringify(entry,null,2))+1;
@@ -172,7 +192,7 @@ export async function observe(project,{
       });
     },250);
   }
-  const close=async()=>{closed=true;watcher?.close();clearInterval(recovery);for(const w of local.values()) w.close();for(const {w} of active.values()) w.close();clearTimeout(timer);await chain;};
+  const close=async()=>{closed=true;for(const t of deadlines.values()) clearTimeout(t);watcher?.close();clearInterval(recovery);for(const w of local.values()) w.close();for(const {w} of active.values()) w.close();clearTimeout(timer);await chain;};
   try {
     const base=join(home,'sessions');
     dir=await realpath(base).catch(()=>null);

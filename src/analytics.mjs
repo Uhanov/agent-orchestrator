@@ -1,12 +1,14 @@
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {readdir,readFile,stat,mkdir,realpath,open} from 'node:fs/promises';
-import {basename,join,resolve,sep} from 'node:path';
+import {basename,dirname,join,resolve,sep} from 'node:path';
 import {homedir} from 'node:os';
 import * as zlib from 'node:zlib';
 import {git} from './process.mjs';
 import {atomicJson} from './project.mjs';
 import {usageTotals,codexUsage} from './tokenUsage.mjs';
+import {commandObserver,managedSummary,passiveSummary,telemetry} from './guardian.mjs';
+import {formatGuardian} from './presentation.mjs';
 import {taskLevel} from './resources.mjs';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -35,7 +37,7 @@ export function runMetrics(s,project) {
   const risks=s.tasks?.map(t=>taskLevel(t))||[];
   const command=s.config?.codex?.command || [];
   const effort=command.includes('--effort')?id(command[command.indexOf('--effort')+1]):null;
-  return tokens({...empty(),project,source:'orchestrator',session:id(s.id),task:s.goal?.id?hash(s.goal.id):null,
+  return tokens({...empty(),project,guardian:managedSummary(s),source:'orchestrator',session:id(s.id),task:s.goal?.id?hash(s.goal.id):null,
     mode:['Direct','Standard','Full'].includes(s.execution?.mode)?s.execution.mode:null,
     complexity:levels.findLast(l=>risks.includes(l))??null,start,
     model:single([...new Set(calls.map(c=>id(c.model??s.resources?.calls?.find(x=>x.n===c.n)?.model)))]),effort:single([...new Set(calls.map(c=>id(c.effort)??effort))]),
@@ -85,6 +87,7 @@ function consume(a,e,root) {
     a.session=id(p.id||p.session_id);
     a.start=date(p.timestamp||e.timestamp);
   }
+  if((e.type==='response_item' && p.call_id) || (e.type==='event_msg' && (p.call_id || ['patch_apply_end','collab_agent_spawn_end'].includes(p.type)))) telemetry(a,e);
   if(e.type==='event_msg' && ['exec_command_end','mcp_tool_call_end','collab_agent_spawn_end','plan_update'].includes(p.type))
     a.signals=unique([...(a.signals||[]),p.type]);
   if(e.type==='turn_context') {
@@ -102,6 +105,20 @@ function consume(a,e,root) {
       const identity=e.id??p.event_id??e.ordinal;
       addUsage(a,info.last_token_usage,false,identity==null?null:hash('increment:'+identity));
     }
+    const g=a.guard;
+    if(g && !g.finished && a.active?.before) {
+      const raw=a.invalid || a.delta || a.awaiting?null:a.last.total-a.active.before.total;
+      if(raw>(g.raw??0)) {
+        g.burn=(g.burn??0)+raw-(g.raw??0);
+        if(date(e.timestamp)) g.lastActivity=Date.parse(e.timestamp);
+      }
+      g.raw=raw;
+      for(const field of ['input','cached','output']) {
+        const before=a.active.before[field],after=a.last[field];
+        g[field]=raw!=null && valid(before) && valid(after) && after>=before?after-before:null;
+      }
+      if(g.cached>g.input) g.cached=null;
+    }
   }
   if(!['task_started','user_message','task_complete','turn_aborted'].includes(p.type)) return;
   const eventKey=p.turn_id && p.type!=='user_message'?hash(p.type+p.turn_id):key;
@@ -109,6 +126,7 @@ function consume(a,e,root) {
   a.seen[eventKey]=true;
   if(p.type==='user_message') a.messages++;
   else if(p.type==='task_started') {
+    a.guard={start:date(e.timestamp)?Date.parse(e.timestamp):null,turn:id(p.turn_id)};
     a.started++;
     a.awaiting=true;
     a.active={turn:id(p.turn_id),before:a.delta?null:a.last,start:date(e.timestamp)};
@@ -123,6 +141,13 @@ function consume(a,e,root) {
         ?after.total-before.total:null;
       (a.references??=[]).push({run:refs[0],turn:a.active.turn,start:a.active.start,
         end:date(e.timestamp),durationMs:valid(p.duration_ms)?p.duration_ms:null,total});
+    }
+    if(a.guard && a.active?.turn && a.active.turn===p.turn_id) {
+      const g=a.guard;
+      g.end=date(e.timestamp)?Date.parse(e.timestamp):null;
+      g.finished=p.type==='task_complete'?'turn ended':'turn aborted';
+      const ref=a.references?.at(-1);
+      if(ref?.turn===a.active.turn) ref.guardian=passiveSummary(a);
     }
     delete a.active;
     a.ended++;
@@ -169,7 +194,8 @@ export const codexHistory={
           if(end===-1) break;
           a.offset+=length+1;
           const prefix=parts[0]?.subarray(0,320).toString()||'';
-          if(length<=4*1024*1024 && (prefix.length<100 || /"type"\s*:\s*"(?:session_meta|turn_context|event_msg|skill.used)"/.test(prefix))) {
+          if(length<=4*1024*1024 && (prefix.length<100 || /"type"\s*:\s*"(?:session_meta|turn_context|event_msg|skill.used)"/.test(prefix) ||
+            (prefix.includes('response_item') && /(?:custom_tool|function)_call/.test(prefix)))) {
             try {
               const event=JSON.parse((parts.length===1?parts[0]:Buffer.concat(parts)).toString());
               if(event.type==='session_meta' && typeof event.payload?.cwd==='string')
@@ -202,7 +228,7 @@ export const codexHistory={
     const complete=a.started>0 && a.started===a.ended && !a.tail;
     const usage=a.invalid||a.awaiting?null:a.last&&a.delta?
       Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])])):a.last||a.delta;
-    return tokens({...empty(),project,source:'codex',references:a.references,session:a.session,task:null,mode:'Codex',start:a.start,
+    return tokens({...empty(),project,source:'codex',guardian:passiveSummary(a),references:a.references,session:a.session,task:null,mode:'Codex',start:a.start,
       model:single(a.models),effort:single(a.efforts),complexity:null,...usage,
       calls:a.started||null,followups:a.messages? a.messages-1:null,
       durationMs:complete&&!a.missingTime?a.duration:null,verificationMs:null,status:null,
@@ -216,12 +242,33 @@ async function files(dir,match,errors) {
       .filter(f=>f.isFile()&&match.test(f.name)).map(f=>join(f.parentPath,f.name));
   } catch(e) {if(e.code!=='ENOENT') errors.unreadable++;return [];}
 }
+// Old receipts omitted timeout flags. Only consult the matching private log
+// on cache misses. Never import output text into statistics.
+export async function historicalRun(file,project) {
+  const s=JSON.parse(await readFile(file,'utf8'));
+  for(const c of s.agentUsage||[]) {
+    if(c.commandStats || !valid(c.n) || !id(c.role) || s.config?.provider?.kind==='json-cli') continue;
+    const log=join(dirname(file),'logs',String(c.n).padStart(3,'0')+'-'+c.role,'events.json');
+    try {
+      if(await realpath(log)!==log || (await stat(log)).size>16*1024*1024) continue;
+      const result=JSON.parse(await readFile(log,'utf8'));
+      if(result.timedOut===true) c.timedOut=true;
+      if(typeof result.stdout==='string') {
+        const commands=commandObserver();
+        codexUsage(result.stdout,commands.consume);
+        c.commandStats=commands.summary();
+      }
+    } catch { /* Missing logs cannot establish a timeout. */ }
+  }
+  return runMetrics(s,project);
+}
+
 export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),'.codex'),
   cache=process.env.AUTODEV_STATS_DIR||join(homedir(),'.cache','agent-orchestrator'),
   adapter=codexHistory}={}) {
   root=await realpath(root);
   const project=id(basename(root))||hash(root).slice(0,12);
-  const path=join(cache,hash(JSON.stringify([5,root,home,adapter.name]))+'.json');
+  const path=join(cache,hash(JSON.stringify([6,root,home,adapter.name]))+'.json');
   let old={};
   try {old=JSON.parse(await readFile(path,'utf8'));} catch {}
   const entries={},records=new Map(),diagnostics={unreadable:0,duplicates:0,processed:0,cached:0};
@@ -240,7 +287,7 @@ export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),
         value=prev.value;diagnostics.cached++;
       } else {
         diagnostics.processed++;
-        value=run?runMetrics(JSON.parse(await readFile(file,'utf8')),project):
+        value=run?await historicalRun(file,project):
           await adapter.read(file,root,prev?.ino===ino&&prev.size<size?prev.value:null,size);
       }
       entries[key]={ino,size,mtimeMs,value};
@@ -357,7 +404,10 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
     }
     for(const k of ['mode','model','effort','source','complexity']) t[k]=single([...new Set(list.map(r=>r[k]))]);
     for(const k of ['selected','used']) t[k]=list.every(r=>r[k]!=null)?unique(list.flatMap(r=>r[k])):null;
-    if(list.length>1) t.firstPass=false;
+    if(list.length>1) {
+      t.guardianAttempts=list.map(r=>({session:r.session,guardian:r.guardian}));
+      t.firstPass=false;
+    }
     if(t.accepted===false) t.firstPass=false;
     if(t.accepted==null) t.firstPass=null;
     if(t.accepted===true && (t.retries>0 || t.followups>0 || t.blocks>0)) t.firstPass=false;
@@ -403,6 +453,8 @@ export function printStats(result) {
   for(const p of result.pairs) lines.push('Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical);
   for(const t of result.tasks.filter(t=>t.external))
     lines.push(t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · meter coverage '+t.external.coverage+' · lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');
+  for(const t of result.tasks.filter(t=>t.guardian).slice(-5))
+    lines.push(formatGuardian(t.guardian,t.session));
   if(!result.tasks.length) lines.push('No matching records');
   if(result.tasks.some(r=>!r.task)) lines.push('Unlinked runs/sessions are observations, not confirmed tasks.');
   if(result.diagnostics) lines.push('History files '+result.diagnostics.historyFiles+' · unreadable '+result.diagnostics.unreadable+

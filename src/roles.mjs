@@ -1,3 +1,4 @@
+import {commandObserver} from './guardian.mjs';
 import { roleContract, normalizeTasks } from './contracts.mjs';
 import { codexUsage } from './tokenUsage.mjs';
 import { join, resolve } from 'node:path';
@@ -81,9 +82,10 @@ export async function callCodex({ role, goal, config, cwd, directory, prompt, ti
   const input=`Workspace: ${workspace}\nRole: ${role}. Sandbox: ${sandbox}.\n\n${prompt}`;
   await writeFile(join(directory, 'invocation.json'), JSON.stringify({ role, cwd: workspace, sandbox, promptSource:'stdin', command: config.codex.command[0] }, null, 2), { mode: 0o600 });
   const result = await execute(args, { cwd: workspace, input, timeoutMs, log: join(directory, 'events.json'), ensureGroupExit });
-  const measured = codexUsage(result.stdout);
+  const commands=commandObserver();
+  const measured = codexUsage(result.stdout,commands.consume);
   const usage = measured.usage;
-  const details = {timedOut:result.timedOut,skillsUsed:measured.skillsUsed,usageDetails:measured.details,toolCalls:measured.toolCalls};
+  const details = {commandStats:commands.summary(),timedOut:result.timedOut,skillsUsed:measured.skillsUsed,usageDetails:measured.details,toolCalls:measured.toolCalls};
   if (!passed(result)) return { ...details, usage, error: result.timedOut ? 'Agent process timed out before completion. Inspect the candidate and private receipt.' : 'Agent process failed or exceeded output limit; inspect local event log.' };
   try { return { value: validateResourceResponse(role, JSON.parse(await readFile(responsePath, 'utf8')),resourceReview,goal), usage, ...details }; }
   catch (error) { return { ...details, usage, error: error.message }; }

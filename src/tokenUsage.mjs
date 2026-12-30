@@ -22,7 +22,7 @@ export function budgetTokens(usage, details, policy) {
 // Codex exec is a single-turn invocation. Only the terminal turn receipt is
 // authoritative; intermediate token_count/usage snapshots can be cumulative.
 // Multiple distinct terminal receipts are ambiguous for this adapter.
-export function codexUsage(stdout) {
+export function codexUsage(stdout,onEvent) {
   const terminal = new Map();
   const tools = new Set();
   const skillsUsed = new Set();
@@ -31,6 +31,7 @@ export function codexUsage(stdout) {
   for (const line of stdout.split('\n')) {
     let event;
     try { event = JSON.parse(line); } catch { continue; }
+    onEvent?.(event);
     if (event.type==='skill.used' && typeof event.id==='string') skillsUsed.add(event.id);
     if (event.type === 'item.started' && event.item?.type === 'tool_call') tools.add(event.item.id ?? `anonymous-${tools.size}`);
     if (event.type === 'item.started' && ['command_execution','file_change','mcp_tool_call','web_search'].includes(event.item?.type)) legacyTools.add(event.item.id ?? `anonymous-${legacyTools.size}`);

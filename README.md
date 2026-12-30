@@ -25,7 +25,7 @@ Continue working as usual. No setup in the target project, extra prompts, provid
 
 Directory notifications follow multiple chats by session ID. Only exact canonical workspace matches qualify. Nested or ambiguous workspaces are skipped. The observer never infers foreground focus, task identity or client shutdown from file activity. A quiet session can resume. Stop the observer with Ctrl+C and restart it to reuse saved cursors.
 
-When recursive notifications fail, `scope: limited` uses directory and file subscriptions where permitted. Every 30 seconds it reconciles the sessions root, current local date, known sessions and up to 16 recent filenames from startup. It does not recursively rescan history. If all notifications fail, changes to older untracked rollouts outside these paths may be missed. Updates read appended events with a short boundary check. The observer saves counters and cursors under `~/.cache/agent-orchestrator/observe-v2` or uses memory when storage is unavailable. It never writes to the conversation.
+When recursive notifications fail, `scope: limited` uses directory and file subscriptions where permitted. Every 30 seconds it reconciles the sessions root, current local date, known sessions and up to 16 recent filenames from startup. It does not recursively rescan history. If all notifications fail, changes to older untracked rollouts outside these paths may be missed. Updates read appended events with a short boundary check. The observer saves counters and cursors under `~/.cache/agent-orchestrator/observe-v3` or uses memory when storage is unavailable. It never writes to the conversation.
 
 ### Explicit managed execution
 
@@ -273,16 +273,20 @@ Read trusted manifests, local help/version flags, configuration and already avai
 
 ### Resource Guardian and context
 
-Activate observation automatically for every available signal. Zero configuration means inheriting owner policy and discovering local evidence without a questionnaire. Do not invent a budget, spend money to discover capabilities, or require model tiers. With only a terminal receipt, report retrospectively. With a trusted stream, update actual input, cached subset, output and remaining budget. Report raw and weighted consumption separately. Warn on repeated reads, unchanged failing checks and spend without progress. A warning can suppress another orchestrator dispatch, not commands hidden inside the provider.
+Guardian runs automatically in `observe`, `doctor`, `stats` and managed execution. No new setup, model or subscription probe. Use `observe --format jsonl` for live evidence and `stats --format json` for historical detail. Text stats show up to five session summaries. Each passive summary describes the latest observed turn. Linked handoffs retain the enclosing turn separately. Session usage may include many unrelated turns. Never add nested or overlapping meters. Missing values are null in JSON and unknown or omitted in compact text.
 
-| Observation | Response |
+**Passive** reads the existing Codex event stream. It cannot change context, cancel work or send messages. **Active** requires an authorized managed dispatch with confirmed local budget control. It guards the next dispatch through the existing budget and checkpoint path. Unknown usage requires reconciliation. Hard time, call, token and safety constraints retain precedence. No provider response cap, background termination or new retry is implied. Other host controls remain unavailable.
+
+| Level | Evidence and response |
 | --- | --- |
-| Active with progress | A new relevant diff, verified criterion, completed tool milestone or improved check resets the soft progress window. Allow bounded extensions within hard limits. |
-| Active without progress | Repeated actions, tool loops or the same failure on the same inputs consume the stall allowance. Warn, stop optional work and require new evidence before retrying. |
-| Suspected stall or unknown | Silence, a stdin notice or a slow check alone is inconclusive. Use a supported health probe, otherwise disclose missing visibility. |
-| Confirmed hang | A failed liveness contract or confirmed blocked process with no forward path permits cancellation only of owned work via a supported control. Save receipts and candidate identity before recovery. |
+| Normal | New tool results, changed inputs or verified checkpoints indicate progress. Silence alone is inconclusive. An outstanding tool may legitimately run for a long time. |
+| Notice | A large result (64 KiB), context growth without a new result or an outstanding tool after errors merits inspection. The 60-second soft window resets on evidence. Time alone cannot establish a hang. |
+| Warning | Repeated matching command/result fingerprints, failed attempts, scope conflicts or spend against the existing task estimates warrant a review of inputs and remaining work. |
+| Critical | A confirmed block or exhausted explicit budget requires inspecting receipts, scope and the candidate before continuing. |
 
-Hard deadlines, scope, safety and budget stops always win. Do not promise an in-flight cap. With unknown usage pause further metered dispatch until reconciled. Preserve user edits, never overlay another checkout, and resume only with compatible evidence. Keep one task ledger and one check receipt per validated set of inputs. Reuse trusted fresh evidence only when policy permits. Keep native context in place. Pass delegates just their scope, file references and versions, constraints, relevant decisions, unresolved criteria and short check receipts. Request missing slices on demand. No automatic AI summaries, full log forwarding or mandatory project rereads.
+Notifications are scoped by session, turn and reason. JSONL retains evidence and uses `guardian.notify` to distinguish a new warning. The reader keeps hashed call identities, up to 64 recent action signatures per turn, counters and timestamps. Tool bytes cover observed serialized results only. Missing IDs, truncated output, unobserved edits, opaque shell wrappers and unavailable environment data limit attribution. Repeated reads are inferred from recognizable commands and matching output. This is advisory evidence only. Managed check reuse still requires the existing receipt validation. Legacy matching commands on a tree without input keys are only possible repeats.
+
+Raw tokens include cached input once. Weighted budget units follow owner policy. Neither is a monetary price or subscription balance. Passive rates use a turn delta with known boundaries. Managed rates use summed agent time. Do not mix these denominators. A completed native turn does not prove technical success. Managed sufficiency requires final evidence, passing mandatory gates, a ready checkpoint and no unresolved incidents. Optional polishing never waives safety, security or functional requirements. Owner acceptance remains a separate analytics label.
 
 ### Component reuse and boundaries
 

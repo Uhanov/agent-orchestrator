@@ -2,9 +2,9 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
-## Approved migration · stage 2
+## Approved migration · stage 3
 
-The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. Stages 3–5 remain deferred. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
+The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. Stages 4–5 remain deferred. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
 
 Checkout showed equivalent output with higher total tokens and latency in a single Direct comparison. The field-layout incident showed overlapping diagnosis and a timeout after real tool activity. Neither establishes a general effect size. Optimize the entire accepted lifecycle, including repairs and failed attempts. A complex task can remain entirely native.
 
@@ -22,9 +22,11 @@ On macOS, Codex CLI 0.180.0-alpha.5.1 exposed resume, fork, review, MCP and JSON
 
 ### 3. Resource Guardian and context reuse
 
-- Extend existing budgets, checkpoints and anti-loop signals. Automatically distinguish progress, repetition, inconclusive silence and confirmed hangs. Renew soft deadlines only on evidence, bounded by absolute time, budget and safety ceilings. Cancel only through supported controls. Never replay a live or unmetered session.
-- Use native results first, validate inputs before reusing gates and avoid repeated context transfer. Keep model and effort changes opt-in under owner policy. No AI-based monitoring or summarization.
-- Exit with replay cases for a long productive check, repeated reads, a blocked input pipe, interrupted tools, a budget breach and missing live usage. Confirm safe recovery without duplicate work or changes to the main checkout.
+**Implemented and tested locally.** [Resource Guardian](../README.md#resource-guardian-and-context) reuses the event reader, capability resolver, receipt keys, resource estimates, admission checks and checkpoints. Only the managed dispatcher has active budget control. A soft progress window never extends hard deadlines. No live pilot or host cancellation was performed.
+
+Replay of Goal Breaker run `20261230092404-61cadcfd` flagged Planner usage of 287,351 raw tokens and a Developer timeout confirmed by the private process receipt. The two calls recorded 44 tool calls, five command errors and one repeated command/result signature. The enclosing turn showed 131 observed tool results and three repeated signatures. Neither proves redundant file reads. The [nested accounting case](#nested-turn-accounting) retains unknown coverage and external completion. The Checkout record shows two passed checks. The archived count alone cannot establish identical inputs. The earlier gate receipts and targeted local replay distinguish actual repeats from reuse.
+
+Local macOS overhead versus stage 2 commit `e56e289` used five alternating pairs of processes, each with 100 initial synthetic tool results and 25 incremental snapshots adding one 2 KiB result and a usage event. Median of per-process medians was 0.519 to 0.642 ms wall and 0.555 to 0.673 ms CPU excluding Node startup. Process RSS rose by 816 KiB. Both read 2,748 source bytes in three reads and used one cache read and one atomic replacement per update. Median serialized cache size grew from 752 to 7,690 bytes. This sample measures observation only. Retained identity counts vary by session.
 
 ### 4. On-demand delegation and compatibility
 

@@ -97,7 +97,7 @@ export function recordAdvisories(s,taskIndex,tree,review) {
   }
 }
 export function compactReceipts(receipts,c) {
-  return receipts?.map(r=>({...r,output:r.passed?'':String(r.output||'').slice(-c.outputChars)}));
+  return receipts?.map(({inputKey,...r})=>({...r,output:r.passed?'':String(r.output||'').slice(-c.outputChars)}));
 }
 export function resourcePrompt(c) {
   return '\nResource policy: use the smallest sufficient solution; stop once all mandatory acceptance, engineering, regression and safety requirements are verified. No speculative refactoring or repeated cosmetic polishing. For UI, use '+c.visualTarget+'% approximate visual similarity as the default non-pixel-perfect target ONLY when the owner has not required stricter fidelity. Never claim a numeric score without an actual configured measurement; use qualitative evidence otherwise. Accessibility, behavior, security and mandatory gates remain non-negotiable. Optional improvements are advisory backlog candidates, not grounds for repair or new tasks. Mechanical checks should use deterministic tools, not extra model calls.';
@@ -158,4 +158,9 @@ export function executionRoute(state, catalog) {
     return full('Scope needs clarification through planning');
   if (!css && !document && !literal && !(review && !ui && !path)) task.acceptance[0].scope='unit';
   return {mode:'Standard',reason:review?'Independent review required':'Bounded work needs independent evidence review',roles:['developer','reviewer'],task};
+}
+
+// Advisory only. Never promote a default estimate to a hard ceiling.
+export function softEstimate(level,config) {
+  return config?.taskTokens?.[level]??defaults[level];
 }

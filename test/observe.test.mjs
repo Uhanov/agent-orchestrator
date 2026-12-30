@@ -112,3 +112,21 @@ test('observation recovers after missing history without launching a client',asy
   assert.equal(events.at(-1).session,'chat');
   assert.equal(events.at(-1).sessionUsage.total,11);
 });
+
+test('Guardian notifies once per repeated check and keeps session and turn meters separate',async t=>{
+  const {root,init,file,options,events}=await fixture(t);
+  const tool=n=>line({type:'event_msg',payload:{type:'exec_command_begin',call_id:String(n),command:['npm test']}})+
+    line({type:'event_msg',payload:{type:'exec_command_end',call_id:String(n),exit_code:0,aggregated_output:'secret'}});
+  await init(event(10,1)+line({type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'task_started',turn_id:'t'}})+
+    event(20,2)+event(20,2)+tool(1)+tool(2));
+  const close=await observe(root,options);
+  t.after(close);
+  assert.equal(events[0].guardian.raw,10);
+  assert.equal(events[0].guardian.notify,true);
+  await appendFile(file,tool(3));
+  for(let i=0;i<60 && events.length===1;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(events.at(-1).guardian.rechecks,2);
+  assert.equal(events.at(-1).guardian.notify,false);
+  assert.equal(events.at(-1).sessionUsage.total,21);
+  assert.doesNotMatch(JSON.stringify(events),/secret/);
+});

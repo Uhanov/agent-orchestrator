@@ -3,7 +3,6 @@ import {join,delimiter,isAbsolute,sep} from 'node:path';
 import {realpath} from 'node:fs/promises';
 import {inspectCodexCLI} from './providers.mjs';
 import {resolveProviderCommand} from './command.mjs';
-import {observe} from './observe.mjs';
 
 const names='sessions preserveContext resume recover stream tokens planning subagents roles parallel model effort skills mcp tools tests context stop continue cancel progress budget isolation independentReview'.split(' ');
 const axes=['client','observe','initiate','control','managed'];
@@ -64,6 +63,7 @@ export function codexRegistry(root,snapshot,cli,managed=null) {
 export async function discoverCapabilities(diagnosis,env=process.env) {
   const root=diagnosis.root;
   let snapshot;
+  const {observe}=await import('./observe.mjs');
   await observe(root,{once:true,home:env.CODEX_HOME||join(homedir(),'.codex'),thread:env.CODEX_THREAD_ID||'',
     cache:env.AUTODEV_STATS_DIR,emit:r=>{snapshot=r;}}).catch(()=>{});
   // Probe only the standalone PATH client, never configured wrappers or project executables.
@@ -78,7 +78,8 @@ export async function discoverCapabilities(diagnosis,env=process.env) {
         commands:info.commands,model:!!info.flags.model,sandbox:!!info.flags.sandbox,json:info.json};
     } catch {cli={status:'unknown'};}
   }
-  return codexRegistry(root,snapshot,cli,diagnosis.validation?.passed && diagnosis.workspace.status==='accessible' &&
+  const report=codexRegistry(root,snapshot,cli,diagnosis.validation?.passed && diagnosis.workspace.status==='accessible' &&
     diagnosis.provider.status==='available' && (diagnosis.provider.name!=='Codex CLI' ||
       (binary===diagnosis.provider.path && cli.status==='supported')));
+  return {...report,guardian:snapshot?.guardian,usage:snapshot?.sessionUsage};
 }
