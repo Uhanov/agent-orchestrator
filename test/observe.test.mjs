@@ -69,3 +69,46 @@ test('passive missing source, ambiguous increments and counter resets stay unkno
   await init(event(8,undefined,false));
   assert.equal((await read()).total,null);
 });
+
+test('local directory fallback follows simultaneous chats, replacement and ambiguous workspaces',async t=>{
+  const {watch}=await import('node:fs');
+  const {root,init,file,options,events}=await fixture(t);
+  await init(event(10,1));
+  const other=join(options.home,'sessions','second.jsonl');
+  const session=(id,cwd,n)=>line({type:'session_meta',payload:{id,cwd}})+event(n,1);
+  const close=await observe(root,{...options,reconcileMs:350,subscribe(path,...args){
+    if(args[0]?.recursive) throw Error('recursive watch denied');
+    return watch(path,...args);
+  }});
+  t.after(close);
+  assert.equal(events[0].scope,'limited');
+  const waitFor=async predicate=>{
+    for(let i=0;i<80;i++) {
+      if(events.some(predicate)) return;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.fail('missing change');
+  };
+  await mkdir(join(root,'nested'));
+  await writeFile(other+'.jsonl',session('ambiguous',join(root,'nested'),999));
+  await writeFile(other,session('two',root,30));
+  await appendFile(file,event(20,2));
+  await waitFor(r=>r.session==='chat' && r.sessionUsage.total===21);
+  await waitFor(r=>r.session==='two' && r.sessionUsage.total===31);
+  await rm(other);
+  await writeFile(other,session('three',root,40));
+  await waitFor(r=>r.session==='three' && r.sessionUsage.total===41);
+  assert.ok(!events.some(r=>r.session==='ambiguous'));
+  assert.equal(events.filter(r=>r.session==='two').length,1);
+});
+
+test('observation recovers after missing history without launching a client',async t=>{
+  const {root,init,options,events}=await fixture(t);
+  const close=await observe(root,{...options,reconcileMs:350,subscribe(){throw Error('denied');}});
+  t.after(close);
+  assert.equal(events[0].status,'source unavailable');
+  await init(event(10,1));
+  for(let i=0;i<60 && events.length===1;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(events.at(-1).session,'chat');
+  assert.equal(events.at(-1).sessionUsage.total,11);
+});

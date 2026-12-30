@@ -81,9 +81,12 @@ function consume(a,e,root) {
     const dir=p.cwd && resolve(p.cwd);
     if (!dir || (dir!==root&&!dir.startsWith(root+sep)) || /\/\.agent-orchestrator-|\/\.git\/autodev\//.test(dir) ||
         p.source?.subagent || p.source==='exec' || p.forked_from_id) {a.skip=true;return;}
+    a.nestedWorkspace=dir!==root;
     a.session=id(p.id||p.session_id);
     a.start=date(p.timestamp||e.timestamp);
   }
+  if(e.type==='event_msg' && ['exec_command_end','mcp_tool_call_end','collab_agent_spawn_end','plan_update'].includes(p.type))
+    a.signals=unique([...(a.signals||[]),p.type]);
   if(e.type==='turn_context') {
     a.models=unique([...a.models,id(p.model)]);
     a.efforts=unique([...a.efforts,id(p.effort)]);

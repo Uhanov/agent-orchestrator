@@ -2,9 +2,9 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
-## Approved migration · stage 1
+## Approved migration · stage 2
 
-The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. Stages 2–5 remain deferred. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
+The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. Stages 3–5 remain deferred. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
 
 Checkout showed equivalent output with higher total tokens and latency in a single Direct comparison. The field-layout incident showed overlapping diagnosis and a timeout after real tool activity. Neither establishes a general effect size. Optimize the entire accepted lifecycle, including repairs and failed attempts. A complex task can remain entirely native.
 
@@ -16,8 +16,9 @@ Local fixtures measured zero additional agent calls, prompt bytes, checks and wo
 
 ### 2. Shared capability discovery
 
-- Extend provider probes and Doctor into the scoped four-state contract in the README. Use documented host interfaces and local evidence, without paid probes. Cache per operation and invalidate on changes. Expose read and control independently.
-- Exit with deterministic fixtures for supported, unsupported, unknown and unavailable operations, changed versions, stale evidence, missing permissions and partial event streams. An unknown optional ability adds no role. An unmet mandatory control blocks only the affected action.
+**Implemented for the Codex passive reader and standalone CLI discovery.** Doctor and JSONL expose the [four-state registry](../README.md#capability-discovery). Resolution is advisory. Local fixtures cover missing clients, changed binaries and configuration, unavailable history, concurrent and replaced sessions, ambiguous workspaces and denied directory subscriptions. A limited watcher can miss older untracked files. Client termination and foreground selection remain unknown without host evidence.
+
+On macOS, Codex CLI 0.180.0-alpha.5.1 exposed resume, fork, review, MCP and JSON execution flags. A matching chat supplied session, usage, progress and MCP events. External control remains unsupported through the reader. A local sample took 51.37 ms for discovery and 4.66 ms on repeated discovery in process, excluding Node startup and managed preflight. A warm passive snapshot took 3.51 ms wall, 4.83 ms CPU, 54.81 MiB process RSS, one cache read and no rollout reads or cache writes. No paid probes. Other clients remain unverified.
 
 ### 3. Resource Guardian and context reuse
 

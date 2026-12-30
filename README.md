@@ -23,7 +23,9 @@ node /path/to/agent-orchestrator/src/cli.mjs observe --project .
 
 Continue working as usual. No setup in the target project, extra prompts, provider calls, tests or worktrees. Ctrl+C stops observation. Use `--once` for one snapshot or `--format jsonl` for counters. The companion process reads local JSONL under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). It inventories names at startup, prefers `CODEX_THREAD_ID`, otherwise looks for the most recently modified matching workspace. Only `threadMatch: true` confirms the inherited chat identity. Session totals can span unrelated tasks. Use `stats` for retrospective analysis.
 
-Directory notifications follow new sessions. If only file notifications work, `scope: session` follows that file and switching chats requires reconnecting. Updates read appended events with a short boundary check. There is no polling or automatic restart. Missing notifications can delay or prevent updates. Missing telemetry stays unknown. The observer saves counters and cursors outside the project under `~/.cache/agent-orchestrator/observe-v1` or uses memory when storage is unavailable. It never writes to the conversation. Local history provides no live cancellation, enforcement or user acceptance signal.
+Directory notifications follow multiple chats by session ID. Only exact canonical workspace matches qualify. Nested or ambiguous workspaces are skipped. The observer never infers foreground focus, task identity or client shutdown from file activity. A quiet session can resume. Stop the observer with Ctrl+C and restart it to reuse saved cursors.
+
+When recursive notifications fail, `scope: limited` uses directory and file subscriptions where permitted. Every 30 seconds it reconciles the sessions root, current local date, known sessions and up to 16 recent filenames from startup. It does not recursively rescan history. If all notifications fail, changes to older untracked rollouts outside these paths may be missed. Updates read appended events with a short boundary check. The observer saves counters and cursors under `~/.cache/agent-orchestrator/observe-v2` or uses memory when storage is unavailable. It never writes to the conversation.
 
 ### Explicit managed execution
 
@@ -85,7 +87,7 @@ Use `--project /path/to/target` from anywhere. Without an explicit goal, the hig
 
 ### Workspace preflight
 
-Run `autodev doctor --goal "…"` from the repository or a subdirectory. Doctor reads local state without launching providers, setup commands, tests or browsers.
+Run `autodev doctor --goal "…"` from the repository or a subdirectory. Doctor reads local state and may invoke the standalone Codex CLI for help and version only. It never runs project-configured provider wrappers, model requests, setup commands, tests or browsers.
 
 | Signal | Evidence |
 | --- | --- |
@@ -254,7 +256,9 @@ Integration order depends on the operation. Use the existing conversation when t
 
 ### Capability Discovery
 
-Extend the existing provider probes and Doctor with one local record per operation. Record provider and adapter version, host surface, workspace, session scope, permissions, source, observation time, limitations and status. Separate read, invoke, cancel and resume. Cache by that scope and configuration fingerprint. Invalidate on version, policy, identity or workspace change. Historical success cannot override a current denial.
+Run `autodev doctor` for a summary or `autodev doctor --format json` for the versioned `discovery` registry, even without managed configuration. The exit code still reflects managed preflight. The `capabilities` rows describe the passive chat surface. Separate CLI evidence appears under `cli`. Each row distinguishes `client`, `observe`, `initiate`, `control` and `managed`. A supported managed alternative identifies a module subject to its own authorization and runtime gates. The passive reader has no write interface. A historical MCP event does not grant tool access.
+
+`observe --format jsonl` includes session-scoped discovery without running CLI probes. Doctor reads a snapshot and cannot attest to a running watcher. File cursors survive restarts. CLI help is reused within the process, keyed by executable metadata, workspace, configuration metadata, arguments and environment. Doctor reevaluates workspace and policy each time. The resolver returns Native for a supported required operation, Managed only when allowed and available, otherwise Unavailable. Optional work returns Not Required. Resolution never dispatches anything. Other client adapters can supply the same evidence contract. Claude Code and Cursor are unverified.
 
 | Status | Evidence and decision |
 | --- | --- |

@@ -156,3 +156,14 @@ export function presenter(format, write = console.log, {tty = false} = {}) {
   }
   return {emit,finish(){if(format==='json') write(JSON.stringify(events,null,2));}};
 }
+
+export function formatCapabilities(report) {
+  if(!report) return [];
+  const {scope,cli,capabilities}=report;
+  const list=axis=>Object.keys(capabilities).filter(k=>capabilities[k][axis]==='supported').join(', ')||'none confirmed';
+  return [
+    `Client: ${scope.client??'unknown'} · ${scope.surface} ${scope.observation} · separate Codex CLI ${cli.version??cli.status}`,
+    `Observed: ${list('observe')} · chat control: ${list('control')}`,
+    `Managed alternatives (preflight required): ${list('managed')}`
+  ];
+}

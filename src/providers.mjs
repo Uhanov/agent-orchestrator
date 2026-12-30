@@ -1,11 +1,20 @@
 import { roleContract } from './contracts.mjs';
-import { join } from 'node:path';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { execute, passed } from './process.mjs';
+
+import {resolveProviderCommand} from './command.mjs';
+import {homedir} from 'node:os';
 
 const codexCapabilities=new Map();
 export async function inspectCodexCLI(command,cwd) {
-  const key=JSON.stringify(command);
+  const path=await resolveProviderCommand(command,cwd);
+  const stamps=await Promise.all([path,join(process.env.CODEX_HOME||join(homedir(),'.codex'),'config.toml'),
+    join(cwd,'.autodev','config.json'),...command.slice(1).filter(x=>/\.(?:m?js|cjs)$/.test(x))].filter(Boolean).map(async x=>{
+    const f=await stat(resolve(cwd,x)).catch(()=>null);
+    return f && [f.ino,f.size,f.ctimeMs];
+  }));
+  const key=JSON.stringify([command,cwd,path,stamps,process.env.PATH,process.env.CODEX_HOME]);
   if(codexCapabilities.has(key)) return codexCapabilities.get(key);
   const top=await execute([...command,'--help'],{cwd,timeoutMs:10000,maxBytes:128*1024});
   const exec=await execute([...command,'exec','--help'],{cwd,timeoutMs:10000,maxBytes:128*1024});
@@ -18,7 +27,9 @@ export async function inspectCodexCLI(command,cwd) {
     model:has(execText,'model')?'exec':has(globalText,'model')?'global':null};
   if (!flags.approval || !flags.sandbox || !flags.cwd || !flags.model)
     throw new Error('Codex CLI lacks required approval, sandbox, workspace or model arguments.');
-  const result={version:(await execute([...command,'--version'],{cwd,timeoutMs:10000,maxBytes:8192})).stdout.trim(),flags};
+  const result={version:(await execute([...command,'--version'],{cwd,timeoutMs:10000,maxBytes:8192})).stdout.trim(),flags,
+    commands:['resume','review','mcp','fork'].filter(name=>new RegExp('^\\s+'+name+'\\s','m').test(globalText)),
+    json:has(execText,'json')};
   codexCapabilities.set(key,result);
   return result;
 }

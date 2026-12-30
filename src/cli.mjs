@@ -17,7 +17,7 @@ const usage = `Autodev — bounded local autonomous development
 
   autodev init [--preset auto|generic]
   autodev setup [--preview|--apply]
-  autodev doctor
+  autodev doctor [--format json]
   autodev observe [--project DIR] [--once] [--format jsonl]
   autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format json]
   autodev chat [--supervise]
@@ -53,8 +53,9 @@ async function main() {
     if(id || projects.length!==1 || (values.format && values.format!=='jsonl'))
       throw Error('Expected observe [--project DIR] [--once] [--format jsonl]');
     const {observe}=await import('./observe.mjs');
+    const {codexRegistry}=await import('./capabilities.mjs');
     const close=await observe(values.project,{once:values.once,emit:r=>{
-      if(values.format) console.log(JSON.stringify(r));
+      if(values.format) console.log(JSON.stringify({...r,discovery:codexRegistry(resolve(values.project),r)}));
       else console.log('Passive ('+r.scope+') · '+r.status+' · session '+(r.session??'unknown')+
         ' · tokens '+(r.sessionUsage?.total??'unknown')+' · observer '+r.overhead.elapsedMs.toFixed(1)+' ms · '+(r.storage??'no cache'));
     }});
@@ -95,7 +96,7 @@ async function main() {
     console.log(values.format==='json'?JSON.stringify(result,null,2):printStats(result));
     return;
   }
-  if(values.format) {
+  if(values.format && !(cmd==='doctor' && values.format==='json')) {
     if(!formats.includes(values.format)) throw new Error('Unknown presentation format');
     if(!['run','resume','supervise','status','report'].includes(cmd)) throw new Error('Presentation format unsupported for this command');
     output=presenter(values.format,console.log,{tty:process.stdout.isTTY});
@@ -112,7 +113,7 @@ async function main() {
       console.log('Review/edit detected setup and check commands, then commit configuration before running.');
     } else if (cmd === 'doctor') {
       const diagnosis = await diagnoseProject(values.project, { goal: values.goal || '' });
-      console.log(formatDoctorReport(diagnosis));
+      console.log(values.format==='json'?JSON.stringify(diagnosis,null,2):formatDoctorReport(diagnosis));
       process.exitCode = diagnosis.exitCode;
     } else if (cmd === 'setup') {
       if (values.apply && values.preview) throw new Error('Choose either --preview or --apply.');

@@ -40,7 +40,16 @@ function result({ root, configState, validation, finalChecks, provider, browser,
     execution: { status: 'unverified', previousRun } }
 }
 
-export async function diagnoseProject(path, { env = process.env, platform = process.platform, goal = '' } = {}) {
+import {discoverCapabilities} from './capabilities.mjs'
+import {formatCapabilities} from './presentation.mjs'
+
+export async function diagnoseProject(path, options={}) {
+  const diagnosis=await diagnoseManaged(path,options)
+  diagnosis.discovery=await discoverCapabilities(diagnosis,options.env)
+  return diagnosis
+}
+
+async function diagnoseManaged(path, { env = process.env, platform = process.platform, goal = '' } = {}) {
   let root
   try {
     root = await projectRoot(path)
@@ -199,6 +208,7 @@ export function formatDoctorReport(diagnosis) {
   return [
     'Agent Orchestrator Doctor',
     `Project: ${diagnosis.root}`,
+    ...formatCapabilities(diagnosis.discovery),
     `Configuration: ${configText}`,
     `Config validation: ${validation}`,
     `Mandatory final checks: ${finalChecks}`,
