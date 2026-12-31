@@ -22,11 +22,16 @@ import { runRuntimeGate, assertRuntimeArtifacts } from './qa.mjs';
 import { supervisionConfig, verifyFindings, validateExtension } from './supervisor.mjs';
 import { chooseWave, assertPathScope, makePatch, applyPatch } from './scheduler.mjs';
 import { applyPreferences } from './preferences.mjs';
-import { executionRoute, resourceConfig, route, createResourceState, recordCall, rejectCandidate, repeatedCandidate, recordAdvisories, compactReceipts, resourcePrompt } from './resources.mjs';
+import { executionRoute, executionHistory, verificationDigest, resourceConfig, route, createResourceState, recordCall, rejectCandidate, repeatedCandidate, recordAdvisories, compactReceipts, resourcePrompt } from './resources.mjs';
 import { selectVerificationProfile, profileIncludes, parseVerificationConstraints } from './verification.mjs';
 import { browserTaskRequired, configuredBrowserCoverage } from './browser.mjs';
 
 import { skillContext } from './skills.mjs';
+
+const configuredEffort=config=>{
+  const command=config?.codex?.command||[],index=command.indexOf('--effort');
+  return index>=0?command[index+1]:null;
+};
 
 class Blocked extends Error {}
 const assert = (condition, message) => { if (!condition) throw new Blocked(message); };
@@ -106,7 +111,7 @@ async function assertSnapshot(state, tree) {
   assert(!unstaged && !untracked && await git(state.worktree, 'write-tree') === tree, 'Worktree changed during checks or review; refusing to accept stale evidence.');
 }
 
-function session(project, state, onEvent) {
+function session(project, state, onEvent, priorRuns=[]) {
   let catalog, limits, selectedSkills;
   async function directCheck(paths,tree,criteria,checks) {
     const {proof,task} = state.execution;
@@ -142,6 +147,8 @@ function session(project, state, onEvent) {
   }
   const directory = runDir(project, state.id);
   let previousPhase, started = false;
+  const overheadStart=process.cpuUsage();
+  const priorCpuMs=state.orchestratorOverhead?.cpuMs??0;
   const activeCalls = new Map();
   const emit = (type, data = {}) => {
     if (!onEvent) return;
@@ -157,6 +164,21 @@ function session(project, state, onEvent) {
     } catch { /* Presentation consumers cannot change acceptance. */ }
   };
   const save = async () => {
+    const used=process.cpuUsage(overheadStart);
+    const overhead=state.orchestratorOverhead??={};
+    overhead.cpuMs=priorCpuMs+Math.round((used.user+used.system)/1000);
+    overhead.rssBytes=process.memoryUsage.rss();
+    overhead.sampledAt=now();
+    overhead.stateWrites=(overhead.stateWrites??0)+1;
+    const priorBytes=overhead.stateBytesWritten??0;
+    let bytes=0;
+    for(let i=0;i<3;i++) {
+      overhead.stateBytesWritten=priorBytes+bytes;
+      const next=Buffer.byteLength(JSON.stringify(state,null,2)+'\n');
+      if(next===bytes) break;
+      bytes=next;
+    }
+    overhead.stateBytesWritten=priorBytes+bytes;
     await atomicJson(join(directory, 'state.json'), state);
     if (!started) return;
     if (previousPhase !== state.phase) {
@@ -167,6 +189,10 @@ function session(project, state, onEvent) {
   };
   const remaining = () => new Date(state.deadlineAt).getTime() - Date.now();
   const resources=resourceConfig(state.config.resources);
+  if(resources) {
+    resources.modelEvidence=state.resources?.modelEvidence||[];
+    resources.adaptationEnabled=state.config.adaptation?.enabled!==false;
+  }
   function budget() {
     const denied=admission(state,remaining());
     assert(!denied,denied);
@@ -189,7 +215,7 @@ function session(project, state, onEvent) {
       const prior=state.resources.calls.filter(c=>c.taskIndex===taskIndex && taskIndex!==null);
       const levels=['low','medium','high','critical'];
       const minimumLevel=prior.reduce((l,c)=>levels.indexOf(c.level)>levels.indexOf(l)?c.level:l,'low');
-      const selected=route(resources,{role,task,domains:params.domains,paths,goal:state.goal,attempt:params.resourceTaskIndex!=null || !state.incidents.some(i=>i.taskIndex===taskIndex && !i.resolvedBy)?1:Math.max(1,state.attempt),minimumLevel});
+      const selected=route(resources,{role,task,domains:params.domains,paths,goal:state.goal,effort:configuredEffort(state.config),verification:verificationDigest(state.config,state.rulesKey),attempt:params.resourceTaskIndex!=null || !state.incidents.some(i=>i.taskIndex===taskIndex && !i.resolvedBy)?1:Math.max(1,state.attempt),minimumLevel});
       config={...config,codex:{...config.codex,models:{...config.codex.models,[role]:selected.model}}};
       prompt=rolePrompt(role,{...params,checks:compactReceipts(params.checks,resources),baseline:compactReceipts(params.baseline,resources)})+resourcePrompt(resources);
       if(role==='reviewer') prompt+='\nReturn advisories separately (at most 20 short optional suggestions). Findings are only mandatory defects or missing evidence; do not hide any mandatory defect in advisories. Pass still requires every mandatory criterion verified and zero findings.';
@@ -809,7 +835,7 @@ function session(project, state, onEvent) {
       await checkTrackedFiles(state.worktree);
       await admit(state,'developer');
       if (!state.execution) {
-        const route=executionRoute(state,catalog);
+        const route=executionRoute({...state,executionHistory:state.config.adaptation?.enabled===false?[]:executionHistory(priorRuns)},catalog);
         if (route.proof?.focused || route.proof?.gate) {
           const chosen=verificationDecision(route.task.paths,route.task.domains);
           const candidates=route.proof.gate
@@ -842,15 +868,21 @@ function session(project, state, onEvent) {
       if (execution.mode==='Direct') state.context=await getContext(project.root,state.config.contextFiles,{compact:true});
       selectedSkills=await skillContext(project.root,state.config.skills,'developer',{goal:state.goal,task:execution.task},catalog.skillFiles);
       const first=execution.roles[0];
-      const firstModel=resources ? route(resources,{role:first,task:execution.task,goal:state.goal}).model : modelFor(state.config,first);
+      const firstRoute=resources?route(resources,{role:first,task:execution.task,goal:state.goal,effort:configuredEffort(state.config),verification:verificationDigest(state.config,state.rulesKey)}):null;
+      const firstModel=firstRoute?.model??modelFor(state.config,first);
       execution.strategy='Managed';
       execution.source='separate-provider-cli';
-      execution.assignments=execution.roles.map(role=>({role,specializations:role==='developer'?specializeTask(execution.task,state.goal):[],
-        model:resources?route(resources,{role,task:execution.task,goal:state.goal}).model??null:modelFor(state.config,role)??null,
-        skills:role==='developer'?selectedSkills.skills.map(s=>s.id):[]}));
+      execution.assignments=execution.roles.map(role=>{
+        const selected=resources?route(resources,{role,task:execution.task,goal:state.goal,effort:configuredEffort(state.config),verification:verificationDigest(state.config,state.rulesKey)}):null;
+        return {role,specializations:role==='developer'?specializeTask(execution.task,state.goal):[],
+          model:selected?.model??modelFor(state.config,role)??null,skills:role==='developer'?selectedSkills.skills.map(s=>s.id):[],
+          ...(selected?.adaptation?{adaptation:selected.adaptation}:{})};
+      });
       const choice={strategy:execution.strategy,source:execution.source,mode:execution.mode,
         reason:execution.reason,roles:execution.assignments.map(x=>x.role+(x.specializations.length?' ['+x.specializations.join(', ')+']':'')).join(', '),
         assignments:execution.assignments,assignmentText:execution.assignments.map(x=>[x.role,x.specializations.join('+'),x.model||'provider default',x.skills.join('+')].filter(Boolean).join(':')).join('; '),model:firstModel?safeText(firstModel):'provider default',
+        adaptation:execution.assignments.find(x=>x.role===first)?.adaptation??null,
+        adaptationText:firstRoute?.adaptation?((firstRoute.adaptation.applied?'Model evidence applied: ':'Model evidence kept baseline: ')+firstRoute.adaptation.reason):'Model selection follows owner configuration',
         skills:selectedSkills.skills.map(s=>s.id).join(', ') || 'none',dependencies:execution.parallelPlan?'topological + disjoint path scopes':'sequential unless a proven independent wave is available',
         policy:policy.policy,profile:verificationDecision([],execution.task?.domains||[]).selectedProfile};
       execution.selectedSkills=selectedSkills.skills.map(s=>s.id);
@@ -950,10 +982,12 @@ export async function startRun(project, explicitGoal, preferences = {}, {supervi
       retryCount:0, presentationFiles:[], status: 'running', phase: 'setup', setupDone: false, tasks: [], completed: [], taskIndex: 0, attempt: 0, agentCalls: 0, reportedTokens: 0, unknownUsageCalls: 0, commandCount: 0, inFlight: null, feedback: '', question: null, incidents: [], gateHistory: [], gateCache: {}
     };
     state.verification={constraints:parseVerificationConstraints(normalizeRequirements(goal).source).constraints,decisions:[]};
-    if(config.resources) state.resources=createResourceState(await listRuns(project),resourceConfig(config.resources));
+    const adaptationEnabled=config.adaptation?.enabled!==false;
+    const priorRuns=adaptationEnabled||config.resources?await listRuns(project):[];
+    if(config.resources) state.resources=createResourceState(priorRuns,resourceConfig(config.resources));
     if (config.parallel) state.parallel={waves:[],activeWave:null,disabled:false};
     if (supervise) state.supervision = {limits:supervisionConfig(config.supervision),discoveryDone:false,findings:[],decisions:[],replans:0,pending:false};
-    const s = session(project, state, onEvent);
+    const s = session(project, state, onEvent, adaptationEnabled?priorRuns:[]);
     await s.save();
     return await s.run();
   } finally { await release(); }

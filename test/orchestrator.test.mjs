@@ -901,7 +901,7 @@ test('configured Checkout gate reuses only unchanged local evidence',async()=>{
   assert.deepEqual(await run(gate),[2,false]);
 });
 
-test('stats automatically includes new runs and updates a resumed run in place',async()=>{
+test('stats automatically includes new runs and updates a resumed run in place',async t=>{
   const {collect,analyze}=await import('../src/analytics.mjs');
   const p=await setup('review-outage');
   const stats=async()=>analyze((await collect(p.root,{home:join(root,'empty-history'),cache:join(root,'stats-cache')})).records);
@@ -913,7 +913,7 @@ test('stats automatically includes new runs and updates a resumed run in place',
   const after=await stats();
   assert.equal(after.tasks.length,1);
   const [record]=after.tasks;
-  assert.equal(record.mode,'Full');
+  assert.equal(record.mode,'Standard');
   assert.equal(record.status,'ready');
   assert.equal(record.accepted,null);
   assert.equal(record.recoveries,1);
@@ -921,6 +921,15 @@ test('stats automatically includes new runs and updates a resumed run in place',
   assert.equal(record.calls,ready.agentCalls);
   assert.equal(record.total,ready.reportedTokens);
   assert.ok(record.verificationMs>0);
+  assert.match(record.strategy,/^Managed /);
+  assert.ok(record.promptBytes>0);
+  assert.ok(Number.isSafeInteger(record.cpuMs));
+  assert.ok(record.rssBytes>0);
+  assert.ok(record.stateWrites>0);
+  assert.ok(record.stateBytesWritten>0);
+  t.diagnostic('fake-agent overhead sample '+JSON.stringify({cpuMs:record.cpuMs,rssBytes:record.rssBytes,
+    stateWrites:record.stateWrites,stateBytesWritten:record.stateBytesWritten,promptBytes:record.promptBytes,
+    verificationMs:record.verificationMs,agentCalls:record.calls,toolCalls:record.toolCalls}));
   assert.deepEqual(await stats(),after);
 });
 

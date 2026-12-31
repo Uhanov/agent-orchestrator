@@ -57,6 +57,14 @@ Pass the original goal and owner limits through unchanged. Let the engine choose
 
 Prefer native discovery of relevant local Skills. The optional registry works without a separate activation prompt. Keep selected, supplied and provider-confirmed use distinct. A supplied skill or reference does not establish that the agent used it. Do not install a library or read an entire catalog into chat to start a task.
 
+### Evidence-based adaptation
+
+The managed engine can use bounded local project receipts to route a later eligible task. Relay the displayed baseline/adaptation reason and sample count. A model change is limited to already configured tiers, exact task profile, owner-configuration fingerprint and reasoning effort, at least five fully metered technical passes per arm, and a 10% lower median token count. It does not change model or effort in the open native chat. High/critical risk and Quality First do not downgrade. An evidence-based Direct-to-Standard upgrade also requires five comparable runs per mode, repeated Direct failures, all Standard technical passes, no extreme token outliers and at least 10% fewer total tokens per successful run. Owner-required roles, checks, limits and permissions always win.
+
+The owner can turn future adaptive decisions off with `"adaptation": {"enabled": false}` in `.autodev/config.json`. Existing runs and the analytics report remain available. No setting is rewritten automatically.
+
+Execution Analytics does not equate `ready` with user acceptance. Only an explicit owner label marks acceptance. Keep raw, cached and uncached input distinct; cached input is included in input and total once. Report prompt bytes as full managed request size, not marginal overhead against Codex. Token counts are not dollar prices. If usage, effort, history, task links or acceptance are unknown, preserve that uncertainty and leave deterministic routing in place. `stats --format chat` provides a compact comparison; JSON supports offline analysis. It is not necessary to run stats before each task.
+
 
 ### Recovery
 

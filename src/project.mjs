@@ -24,6 +24,7 @@ export const DEFAULT_CONFIG = {
   setup: [],
   checks: { task: [], final: [] },
   limits: { maxTasks: 5, maxAttemptsPerTask: 2, maxAgentCalls: 15, maxMinutes: 45, maxReportedTokens: 300000, commandTimeoutSeconds: 300 },
+  adaptation: { enabled: true },
   protectedPaths: ['.autodev', 'AGENTS.md', '.gitmodules', '.github/workflows', 'tools/agent-orchestrator', 'package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', '.env', '.env.production']
 };
 export const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
@@ -34,6 +35,8 @@ export async function atomicJson(path, data) {
 }
 export function validateConfig(c) {
   if (!c || c.version !== 1) throw new Error('Unsupported or missing config version');
+  if(c.adaptation!==undefined&&(!c.adaptation||typeof c.adaptation!=='object'||Array.isArray(c.adaptation)||Object.keys(c.adaptation).some(k=>k!=='enabled')||typeof c.adaptation.enabled!=='boolean'))
+    throw new Error('Invalid adaptation setting; use {"enabled":true|false}.');
   const limits = c.limits;
   for (const key of Object.keys(DEFAULT_CONFIG.limits)) {
     if (!Number.isSafeInteger(limits?.[key]) || limits[key] < 1) throw new Error('Invalid limit: ' + key);

@@ -2,9 +2,9 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
-## Approved migration · stage 4
+## Approved migration · stage 5 — implemented locally; real pilot pending
 
-The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. Stages 4–5 remain deferred. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
+The [target architecture and component map](../README.md#target-architecture) define the boundaries. Stages 1–5 are implemented locally. The real comparative pilot is a separately approved activity, not an automatic next step. Keep Node dependency-free, preserve existing integrations and use current state and analytics contracts. No active run is migrated.
 
 Checkout showed equivalent output with higher total tokens and latency in a single Direct comparison. The field-layout incident showed overlapping diagnosis and a timeout after real tool activity. Neither establishes a general effect size. Optimize the entire accepted lifecycle, including repairs and failed attempts. A complex task can remain entirely native.
 
@@ -40,10 +40,21 @@ Local fake-agent fixtures verified a CSS task, a connected two-file task, opt-in
 
 ### 5. Evidence before adaptation
 
-- Compare matched tasks under identical starting files, prompts, model/effort, permissions and acceptance criteria. Report native-only, observed native and delegated arms separately. New paid comparisons require separate authorization. Keep editor, dashboard and MCP implementation deferred.
-- Include failed attempts, repairs, follow-ups, independent checks, regressions, owner interventions and time to explicit owner acceptance. Report coverage, sample size, uncertainty, quality and missing costs. Keep unlinked histories descriptive. Missing acceptance time cannot be replaced by agent completion time.
-- Report attributable overhead separately: extra provider calls and metered delegate tokens, injected context bytes, discovery and orchestration CPU/wall time, verification time, handoffs and retries. Do not infer token cost from bytes. Show latency on the critical path and separate worker time. Paired total differences include model variability and are not a direct measure of overhead.
-- Only consider changing defaults after repeated comparable observations on representative projects demonstrate lower cost per accepted task without worse quality, safety or intervention rates. Keep a reversible policy and hold out validation cases. No keyword or difficulty threshold alone authorizes paid work.
+**Implemented locally with conservative evidence gates.** Execution Analytics now reports Native versus Managed Direct/Standard/Full, parallelism where known, models, effort, task profile, checks, retries, interventions, Guardian signals, Skill selected/supplied/confirmed use, and measured Orchestrator CPU/RSS/state-write and prompt-byte volume. Missing, partial, overlapping or uncertain attribution stays unknown. Historical comparisons and recommendations remain descriptive. One paired Checkout result is still one observation, not demonstrated savings.
+
+Automatic model adaptation only considers owner-configured tiers for low/medium-risk first attempts. It requires five fully metered, technically successful observations for the same project-local task profile, owner-configuration fingerprint, project-rule fingerprint, model and reasoning effort on both the configured and lower tier. The lower tier must use at least 10% fewer median reported tokens. Quality First and high/critical risk never downgrade. Token use is not a monetary price. Unknown effort, usage or history keeps the configured route.
+
+Both evidence-based routing changes can be disabled by the owner with `"adaptation": {"enabled": false}` in `.autodev/config.json`. Existing configs need no edit because routing defaults to enabled when the field is absent. The Orchestrator never rewrites the setting.
+
+Strategy adaptation is deliberately narrow. Five comparable one-task Direct and Standard runs with the same Developer model, effort, owner-configuration fingerprint and project-rule fingerprint are required. Repeated Direct technical failures plus five of five Standard technical passes can upgrade a future eligible Direct route only when Standard's total tokens per successful run are at least 10% lower and neither cohort contains a per-run token total outside half to twice its cohort median. It never removes an owner-required role, weakens a gate or treats technical completion as user acceptance. Only managed project receipts can inform that route today; Native sessions lack reliable task links and external host control.
+
+`stats` emits terminal, chat Markdown or JSON, including evidence counts, completeness, recommendations and reasons. Recommendations based on owner acceptance need at least five complete accepted observations per arm. Unknown acceptance stays unknown. No Skill benefit is inferred from selection or prompt presence. No historical run is repeated and no extra model is used for classification.
+
+A local fake-agent blocked/resume fixture measured 116 ms Orchestrator process CPU, 70,860,800 bytes RSS, 33 state writes totaling 293,966 serialized bytes, 23,943 full managed prompt bytes and 69 ms verification time across four fake calls. This measurement includes the fixture's failure and resume path; it is not a production estimate or token saving. Native observer overhead remains the separate stage 1 fixture measurement above.
+
+Read-only replay of current Goal Breaker run-state receipts found 15 records, all blocked. Thirteen had known reported totals (1,460,686 combined, median 38,181); one recorded Full and 14 had unknown mode. All 15 remain partial and none has explicit owner acceptance or measured Orchestrator overhead. This cannot compare strategies or estimate success. The replay read only saved state receipts and did not scan Codex rollouts. The saved nested 20,665,830-token parent turn remains overlapping/unknown for the child run. Checkout's saved 52,951 versus 57,245 (+8.11%) remains the only paired result here and records unknown user acceptance. The model/strategy adaptation paths were tested with deterministic fixtures only; no real benefit is established.
+
+See the [real pilot protocol](native-first-pilot.md). It covers simple, complex indivisible, independent parallel and high-risk task classes, matching initial state, permissions, model/effort, criteria, checks and full lifecycle cost. It records preparation and Orchestrator overhead separately. Real pilots and any budget remain pending explicit approval. Stage 5 does not implement a dashboard, VS Code extension or MCP integration.
 
 ### Nested turn accounting
 

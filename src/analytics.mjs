@@ -16,7 +16,7 @@ const valid=x=>Number.isSafeInteger(x)&&x>=0;
 const id=x=>typeof x==='string' && /^[a-zA-Z0-9._-]{1,100}$/.test(x) && !/^(sk-|ghp_|github_pat_|AKIA|bearer)/i.test(x)?x:null;
 const unique=a=>[...new Set(a.filter(Boolean))];
 const sum=a=>a.length && a.every(valid)?a.reduce((x,y)=>x+y,0):null;
-const fields=['input','cached','output','total','durationMs','verificationMs','calls','followups','retries','blocks','recoveries','passed','failed','reused'];
+const fields=['input','cached','output','total','durationMs','verificationMs','calls','toolCalls','promptBytes','cpuMs','rssBytes','stateWrites','stateBytesWritten','warnings','errors','followups','retries','blocks','recoveries','passed','failed','reused'];
 const single=a=>a.includes(null)?null:a.length===1?a[0]:a.length?'mixed':null;
 const empty=()=>Object.fromEntries(fields.map(k=>[k,null]));
 const date=x=>typeof x==='string' && Number.isFinite(Date.parse(x))?new Date(x).toISOString():null;
@@ -34,21 +34,37 @@ export function runMetrics(s,project) {
   const checks=s.gateHistory?.filter(h=>h.stage!=='baseline').flatMap(h=>h.checks);
   const recoveries=s.recoveries?.length ?? (s.analyticsVersion?0:null);
   const levels=['low','medium','high','critical'];
-  const risks=s.tasks?.map(t=>taskLevel(t))||[];
+  const task=s.execution?.task ?? (s.tasks?.length===1?s.tasks[0]:null);
+  const risks=(s.tasks?.length?s.tasks:[task].filter(Boolean)).map(t=>taskLevel(t));
   const command=s.config?.codex?.command || [];
   const effort=command.includes('--effort')?id(command[command.indexOf('--effort')+1]):null;
-  return tokens({...empty(),project,guardian:managedSummary(s),source:'orchestrator',session:id(s.id),task:s.goal?.id?hash(s.goal.id):null,
+  const guardian=managedSummary(s);
+  const promptBytes=calls.length&&calls.every(c=>valid(c.promptBytes))?sum(calls.map(c=>c.promptBytes)):s.agentCalls===0?0:null;
+  const strategy=s.execution?.source==='native'?'Native':s.execution?.mode?'Managed '+s.execution.mode:null;
+  const parallelWaves=s.parallel?.waves?.filter(w=>w.status==='integrated'&&w.workers?.length>1).length??null;
+  return tokens({...empty(),project,guardian,source:'orchestrator',session:id(s.id),task:s.goal?.id?hash(s.goal.id):null,
     mode:['Direct','Standard','Full'].includes(s.execution?.mode)?s.execution.mode:null,
+    strategy,parallelism:parallelWaves==null?(s.parallel?'configured-unused':'sequential'):parallelWaves?'parallel':'sequential',
+    routeReason:s.execution?.reason??null,adaptation:s.execution?.adaptation??null,
+    modelAdaptation:s.execution?.assignments?.find(a=>a.role==='developer')?.adaptation??null,
+    roles:s.execution?unique(calls.map(c=>id(c.role))):null,
+    kind:task?.kind??null,domains:task?.domains?unique(task.domains.map(id)):null,
     complexity:levels.findLast(l=>risks.includes(l))??null,start,
     model:single([...new Set(calls.map(c=>id(c.model??s.resources?.calls?.find(x=>x.n===c.n)?.model)))]),effort:single([...new Set(calls.map(c=>id(c.effort)??effort))]),
     receipts,knownTokens:sum(receipts.map(c=>c.total).filter(valid))??(known?s.reportedTokens:null),
     ...(complete?usageTotals(calls):{}),total:known?s.reportedTokens:null,
     calls:s.agentUsage?.length===s.agentCalls?calls.length:s.agentCalls??null,followups:recoveries,recoveries,blocks:s.blockCount??(s.status==='blocked' && s.recoveries==null?1:null),retries:s.retryCount??null,
+    toolCalls:guardian.tools??(s.agentCalls===0?0:null),promptBytes,cpuMs:valid(s.orchestratorOverhead?.cpuMs)?s.orchestratorOverhead.cpuMs:null,
+    rssBytes:valid(s.orchestratorOverhead?.rssBytes)?s.orchestratorOverhead.rssBytes:null,
+    stateWrites:valid(s.orchestratorOverhead?.stateWrites)?s.orchestratorOverhead.stateWrites:null,
+    stateBytesWritten:valid(s.orchestratorOverhead?.stateBytesWritten)?s.orchestratorOverhead.stateBytesWritten:null,
+    warnings:s.resources?(s.resources.alerts?.length??null):(guardian.reason?1:0),errors:guardian.errors??null,
     durationMs:end&&start?Date.parse(end)-Date.parse(start):null,verificationMs:s.verificationMs??null,
     passed:checks?.filter(c=>c.passed&&!c.reused).length??null,failed:checks?.filter(c=>!c.passed).length??null,
     reused:checks?.filter(c=>c.reused).length??null,
     status:['ready','blocked','running','failed'].includes(s.status)?s.status:null,
-    selected:s.execution?unique([...(s.execution.selectedSkills||[]),...calls.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[])].map(id)):null,
+    selected:s.execution?unique((s.execution.selectedSkills||[]).map(id)):null,
+    supplied:calls.length?unique(calls.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[]).map(id)):s.execution?[]:null,
     used:calls.some(c=>c.skillsUsed)?unique(calls.flatMap(c=>c.skillsUsed||[]).map(id)):null,
     accepted:null,firstPass:null,partial:!complete||!end||!s.execution});
 }
@@ -228,8 +244,9 @@ export const codexHistory={
     const complete=a.started>0 && a.started===a.ended && !a.tail;
     const usage=a.invalid||a.awaiting?null:a.last&&a.delta?
       Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])])):a.last||a.delta;
-    return tokens({...empty(),project,source:'codex',guardian:passiveSummary(a),references:a.references,session:a.session,task:null,mode:'Codex',start:a.start,
-      model:single(a.models),effort:single(a.efforts),complexity:null,...usage,
+    const guardian=passiveSummary(a);
+    return tokens({...empty(),project,source:'codex',guardian,references:a.references,session:a.session,task:null,mode:'Codex',strategy:'Native',parallelism:guardian.children?'subagents-observed':'unknown',kind:null,domains:null,start:a.start,
+      model:single(a.models),effort:single(a.efforts),complexity:null,toolCalls:guardian.tools,promptBytes:0,cpuMs:null,rssBytes:null,stateWrites:null,stateBytesWritten:null,...usage,
       calls:a.started||null,followups:a.messages? a.messages-1:null,
       durationMs:complete&&!a.missingTime?a.duration:null,verificationMs:null,status:null,
       selected:null,used:a.skills??null,accepted:null,firstPass:null,partial:!complete||!usage||!a.messages});
@@ -322,7 +339,12 @@ function summary(rows) {
   const cost=sum(rows.map(r=>r.total));
   return {n:rows.length,linked:rows.filter(r=>r.task).length,partial:rows.filter(r=>r.partial).length,
     tokens:distribution(rows.map(r=>r.total)),timeMs:distribution(rows.map(r=>r.durationMs)),
+    overhead:{promptBytes:distribution(rows.map(r=>r.promptBytes)),cpuMs:distribution(rows.map(r=>r.cpuMs)),rssBytes:distribution(rows.map(r=>r.rssBytes)),
+      stateWrites:distribution(rows.map(r=>r.stateWrites)),stateBytesWritten:distribution(rows.map(r=>r.stateBytesWritten)),toolCalls:distribution(rows.map(r=>r.toolCalls))},
+    calls:sum(rows.map(r=>r.calls)),toolCalls:sum(rows.map(r=>r.toolCalls)),
+    adaptiveDecisions:rows.filter(r=>r.adaptation?.applied||r.modelAdaptation?.applied).length,
     interventions:sum(rows.map(r=>r.followups)),blocks:sum(rows.map(r=>r.blocks)),
+    warnings:sum(rows.map(r=>r.warnings)),errors:sum(rows.map(r=>r.errors)),
     blockedOutcomes:finished.filter(r=>(r.runStatus??r.status)==='blocked').length,
     successful:finished.filter(r=>(r.runStatus??r.status)==='ready').length,outcomes:finished.length,
     successRate:finished.length?finished.filter(r=>(r.runStatus??r.status)==='ready').length/finished.length:null,
@@ -330,6 +352,50 @@ function summary(rows) {
     firstPassRate:first.length?first.filter(r=>r.firstPass).length/first.length:null,
     tokensPerAccepted:cost!=null && accepted.length && known.length===rows.length && rows.every(r=>r.task&&!r.partial)
       ?cost/accepted.length:null};
+}
+
+const profileKey=r=>JSON.stringify([r.project,r.kind,r.domains,r.complexity,r.effort,r.parallelism]);
+const strategyProfileKey=r=>JSON.stringify([profileKey(r),r.model]);
+const measuredAccepted=r=>r.accepted===true && !r.partial && valid(r.total) && !!r.strategy;
+function adaptationRecommendations(tasks,minSample=5) {
+  const rows=tasks.filter(measuredAccepted);
+  const recommendations=[];
+  const byProfile=Object.groupBy(rows,strategyProfileKey);
+  for(const list of Object.values(byProfile)) {
+    const arms=Object.groupBy(list,r=>r.strategy);
+    const candidates=Object.entries(arms).filter(([,arm])=>arm.length>=minSample && arm.every(r=>r.accepted===true && valid(r.total)));
+    if(candidates.length<2) continue;
+    candidates.sort((a,b)=>distribution(a[1].map(r=>r.total)).median-distribution(b[1].map(r=>r.total)).median);
+    const [best,baseline]=candidates;
+    const bestMedian=distribution(best[1].map(r=>r.total)).median;
+    const baseMedian=distribution(baseline[1].map(r=>r.total)).median;
+    if(bestMedian<baseMedian) recommendations.push({scope:'strategy',project:best[1][0].project,action:'consider '+best[0],
+      sample:{candidate:best[1].length,comparison:baseline[1].length},medianTokens:{candidate:bestMedian,comparison:baseMedian},applied:false,
+      reason:'At least '+minSample+' complete owner-accepted observations per arm; historical association only, review pilot comparability before routing.'});
+  }
+  const byModel=Object.groupBy(rows,r=>JSON.stringify([profileKey(r),r.strategy]));
+  for(const list of Object.values(byModel)) {
+    const arms=Object.groupBy(list,r=>JSON.stringify([r.model,r.effort]));
+    const candidates=Object.entries(arms).filter(([,arm])=>arm.length>=minSample && arm[0].model && arm[0].model!=='mixed' && arm[0].effort && arm[0].effort!=='mixed');
+    if(candidates.length<2) continue;
+    candidates.sort((a,b)=>distribution(a[1].map(r=>r.total)).median-distribution(b[1].map(r=>r.total)).median);
+    const [best,baseline]=candidates;
+    const bestMedian=distribution(best[1].map(r=>r.total)).median,baseMedian=distribution(baseline[1].map(r=>r.total)).median;
+    if(bestMedian<baseMedian) recommendations.push({scope:'model',project:best[1][0].project,action:'consider '+best[1][0].model+' at '+best[1][0].effort,
+      sample:{candidate:best[1].length,comparison:baseline[1].length},medianTokens:{candidate:bestMedian,comparison:baseMedian},applied:false,
+      reason:'Owner-accepted technical outcomes are comparable by project, profile and strategy. Token usage is not a monetary price.'});
+  }
+  const bySkillProfile=Object.groupBy(rows,r=>JSON.stringify([profileKey(r),r.strategy,r.model]));
+  for(const list of Object.values(bySkillProfile)) for(const skill of unique(list.flatMap(r=>r.used||[]))) {
+    const used=list.filter(r=>r.used?.includes(skill));
+    const notUsed=list.filter(r=>r.used!=null&&!r.used.includes(skill));
+    if(used.length>=minSample&&notUsed.length>=minSample) recommendations.push({scope:'skill',project:used[0].project,skill,action:'evaluate with a controlled pair',
+      sample:{confirmedUse:used.length,confirmedNonUse:notUsed.length},applied:false,
+      reason:'Matched by project, task profile, strategy, model and effort. Prompt presence is excluded; use must be provider-confirmed.'});
+  }
+  if(!recommendations.length) recommendations.push({scope:'strategy/model/skills',action:'keep deterministic routing',applied:false,
+    minimumSamplesPerArm:minSample,reason:'No two comparable arms contain enough complete, owner-accepted observations. Unknown acceptance or usage is not imputed.'});
+  return recommendations;
 }
 
 // Task links and owner judgements are explicit. A project, a title or a
@@ -402,8 +468,10 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
         t.total=t.runTotal; // The session aggregate already carries the parent.
       t.partial=true;
     }
-    for(const k of ['mode','model','effort','source','complexity']) t[k]=single([...new Set(list.map(r=>r[k]))]);
-    for(const k of ['selected','used']) t[k]=list.every(r=>r[k]!=null)?unique(list.flatMap(r=>r[k])):null;
+    for(const k of ['mode','strategy','model','effort','source','complexity','kind','parallelism']) t[k]=single([...new Set(list.map(r=>r[k]??null))]);
+    t.domains=list.every(r=>r.domains!=null)?unique(list.flatMap(r=>r.domains)):null;
+    t.roles=list.every(r=>r.roles!=null)?unique(list.flatMap(r=>r.roles)):null;
+    for(const k of ['selected','supplied','used']) t[k]=list.every(r=>r[k]!=null)?unique(list.flatMap(r=>r[k])):null;
     if(list.length>1) {
       t.guardianAttempts=list.map(r=>({session:r.session,guardian:r.guardian}));
       t.firstPass=false;
@@ -415,49 +483,66 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
     tasks.push(tokens(t));
   }
   const cohorts=[];
-  const dims=compare?['project','mode','model','effort','complexity']:['project','mode'];
+  const dims=compare?['project','strategy','mode','model','effort','complexity']:['project','strategy','mode'];
   for(const list of Object.values(Object.groupBy(tasks,r=>JSON.stringify(dims.map(k=>r[k]))))) {
-    cohorts.push({...Object.fromEntries(dims.map(k=>[k,list[0][k]])),...summary(list)});
+    const stats=summary(list);
+    cohorts.push({...Object.fromEntries(dims.map(k=>[k,list[0][k]])),...stats,
+      evidence:{level:stats.n>=5&&stats.partial===0?'descriptive':stats.n>=5?'incomplete':'insufficient',sample:stats.n,
+        complete:stats.n-stats.partial,tokenCoverage:stats.tokens.known,acceptanceKnown:stats.acceptanceKnown,
+        reason:stats.n<5?'Fewer than five observations':stats.partial?'At least one task has incomplete data':'Descriptive sample only; not a causal or monetary estimate'}});
   }
   const pairs=[];
   if(compare) for(const [pair,arms] of Object.entries(Object.groupBy(tasks.filter(r=>r.pair),r=>r.pair))) {
     const base=arms.find(r=>r.mode==='Codex'),candidate=arms.find(r=>['Direct','Standard','Full'].includes(r.mode));
-    if(arms.length===2 && base?.total && candidate?.total && base.project===candidate.project && base.model && base.model!=='mixed' && base.model===candidate.model && base.effort && base.effort!=='mixed' && base.effort===candidate.effort && !base.partial && !candidate.partial)
+    if(arms.length===2 && base?.total!=null && candidate?.total!=null && base.project===candidate.project && base.model && base.model!=='mixed' && base.model===candidate.model && base.effort && base.effort!=='mixed' && base.effort===candidate.effort && !base.partial && !candidate.partial)
       pairs.push({pair,mode:candidate.mode,baseline:base.total,candidate:candidate.total,delta:candidate.total-base.total,
         overheadPercent:Number(((candidate.total/base.total-1)*100).toFixed(2)),
-        identical:base.digest&&candidate.digest?base.digest===candidate.digest:null});
+        identical:base.digest&&candidate.digest?base.digest===candidate.digest:null,evidence:'one controlled pair; not a population estimate'});
   }
-  return {period:period||'all',comparison:'descriptive',summary:summary(tasks),cohorts,pairs,tasks};
+  const recommendations=adaptationRecommendations(tasks);
+  return {period:period||'all',comparison:'descriptive',summary:summary(tasks),cohorts,pairs,recommendations,tasks};
 }
 
 export async function checkoutRecords() {
   const data=JSON.parse(await readFile(new URL('../docs/checkout-pilot.json',import.meta.url),'utf8'));
   return data.map(r=>tokens({...empty(),project:'checkout',pair:'checkout-ui',task:r.session,
-    source:r.mode==='Codex'?'codex':'orchestrator',model:'gpt-6-luna',effort:'low',complexity:null,
-    status:'ready',accepted:null,firstPass:null,selected:null,used:null,partial:false,
-    calls:1,followups:0,failed:0,...r,total:r.input+r.output}));
+    source:r.mode==='Codex'?'codex':'orchestrator',strategy:r.mode==='Codex'?'Native':'Managed '+r.mode,model:'gpt-6-luna',effort:'low',complexity:null,kind:'ui',domains:['ui'],parallelism:'sequential',
+    status:'ready',accepted:null,firstPass:null,selected:null,supplied:null,used:null,partial:false,
+    calls:1,followups:0,blocks:0,retries:0,recoveries:0,failed:0,...r,total:r.input+r.output}));
 }
 
-export function printStats(result) {
+export function printStats(result,{format='terminal'}={}) {
+  const markdown=format==='chat';
   const fmt=n=>n==null?'unknown':Number(n.toFixed(2));
-  const lines=['Execution Analytics · '+result.period+' · descriptive, not evidence of savings'];
+  const lines=[(markdown?'## ':'')+'Execution Analytics · '+result.period+' · descriptive, not evidence of savings'];
   for(const r of result.cohorts) lines.push([
-    [r.project,r.mode||'unknown',...('model' in r?[r.model||'unknown',r.effort||'unknown',r.complexity||'unknown']:[])].join(' / '),
+    [r.project,r.strategy||'unknown',r.mode||'unknown',...('model' in r?[r.model||'unknown',r.effort||'unknown',r.complexity||'unknown']:[])].join(' / '),
     'n='+r.n+' linked='+r.linked+' partial='+r.partial,
     'tokens mean/median '+fmt(r.tokens.mean)+'/'+fmt(r.tokens.median)+' ('+r.tokens.known+'/'+r.n+')',
     'ms mean/median '+fmt(r.timeMs.mean)+'/'+fmt(r.timeMs.median)+' ('+r.timeMs.known+'/'+r.n+')',
     'ready '+(r.outcomes?r.successful+'/'+r.outcomes:'unknown'),'accepted '+(r.acceptanceKnown?r.accepted+'/'+r.acceptanceKnown:'unknown'),
     'tokens/accepted '+fmt(r.tokensPerAccepted),'first pass '+fmt(r.firstPassRate),
-    'follow-ups '+fmt(r.interventions),'blocks '+fmt(r.blocks)+' (blocked outcomes '+r.blockedOutcomes+')'
-  ].join(' · '));
-  for(const p of result.pairs) lines.push('Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical);
+    'follow-ups '+fmt(r.interventions),'blocks '+fmt(r.blocks)+' (blocked outcomes '+r.blockedOutcomes+')',
+    'Guardian warnings/errors '+fmt(r.warnings)+'/'+fmt(r.errors),
+    'adaptive decisions '+r.adaptiveDecisions,
+    'agent/tool calls '+fmt(r.calls)+'/'+fmt(r.toolCalls),
+    'overhead prompt bytes '+fmt(r.overhead.promptBytes.mean)+' mean ('+r.overhead.promptBytes.known+'/'+r.n+') · CPU ms '+fmt(r.overhead.cpuMs.mean)+
+      ' · process RSS bytes '+fmt(r.overhead.rssBytes.mean)+' · state writes '+fmt(r.overhead.stateWrites.mean)+' · state bytes '+fmt(r.overhead.stateBytesWritten.mean),
+    'evidence '+r.evidence.level+' '+r.evidence.complete+'/'+r.evidence.sample+' complete'
+  ].join(' · ').replace(/^/,markdown?'- ':'') );
+  for(const p of result.pairs) lines.push((markdown?'- ':'')+'Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical+' · '+p.evidence);
   for(const t of result.tasks.filter(t=>t.external))
-    lines.push(t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · meter coverage '+t.external.coverage+' · lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');
+    lines.push((markdown?'- ':'')+t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · meter coverage '+t.external.coverage+' · lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');
+  for(const t of result.tasks) {
+    if(t.adaptation?.applied) lines.push((markdown?'- ':'')+'Applied strategy adaptation · '+t.adaptation.from+' → '+t.adaptation.to+' · '+t.adaptation.reason);
+    if(t.modelAdaptation?.applied) lines.push((markdown?'- ':'')+'Applied model adaptation · '+t.modelAdaptation.reason);
+  }
   for(const t of result.tasks.filter(t=>t.guardian).slice(-5))
-    lines.push(formatGuardian(t.guardian,t.session));
-  if(!result.tasks.length) lines.push('No matching records');
-  if(result.tasks.some(r=>!r.task)) lines.push('Unlinked runs/sessions are observations, not confirmed tasks.');
-  if(result.diagnostics) lines.push('History files '+result.diagnostics.historyFiles+' · unreadable '+result.diagnostics.unreadable+
+    lines.push((markdown?'- ':'')+formatGuardian(t.guardian,t.session));
+  if(!result.tasks.length) lines.push((markdown?'- ':'')+'No matching records');
+  if(result.tasks.some(r=>!r.task)) lines.push((markdown?'- ':'')+'Unlinked runs/sessions are observations, not confirmed tasks.');
+  for(const item of result.recommendations||[]) lines.push((markdown?'- ':'')+'Recommendation · '+item.scope+' · '+item.action+' · '+item.reason);
+  if(result.diagnostics) lines.push((markdown?'- ':'')+'History files '+result.diagnostics.historyFiles+' · unreadable '+result.diagnostics.unreadable+
     ' · cached '+result.diagnostics.cached+(result.diagnostics.cacheUnavailable?' · cache unavailable':''));
   return lines.join('\n');
 }

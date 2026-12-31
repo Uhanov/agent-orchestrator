@@ -19,7 +19,7 @@ const usage = `Autodev — bounded local autonomous development
   autodev setup [--preview|--apply]
   autodev doctor [--format json]
   autodev observe [--project DIR] [--once] [--format jsonl]
-  autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format json]
+  autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format terminal|chat|json]
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
   autodev run [--goal "Outcome"]
@@ -63,7 +63,7 @@ async function main() {
   }
   if(values.once) throw Error('--once requires observe');
   if(cmd==='stats' && !values.help) {
-    if(id || (values.format && values.format!=='json')) throw Error('Expected stats [--format json]');
+    if(id || (values.format && !['terminal','chat','json'].includes(values.format))) throw Error('Expected stats [--format terminal|chat|json]');
     const labels=values.labels?await readJson(values.labels).catch(()=>{throw Error('Unreadable stats labels');}):{};
     const input={records:[],diagnostics:{historyFiles:0,unreadable:0,cached:0,processed:0,duplicates:0}};
     if(values.checkout) {
@@ -92,7 +92,7 @@ async function main() {
       }
     }
     const result={...analyze(input.records,{...values,labels}),diagnostics:input.diagnostics};
-    console.log(values.format==='json'?JSON.stringify(result,null,2):printStats(result));
+    console.log(values.format==='json'?JSON.stringify(result,null,2):printStats(result,{format:values.format||'terminal'}));
     return;
   }
   if(values.format && !(cmd==='doctor' && values.format==='json')) {

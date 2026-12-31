@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import { normalizeRequirements } from './contracts.mjs';
 import { classify } from './quality.mjs';
 
@@ -5,8 +6,15 @@ export const TIERS = ['economy','standard','advanced','premium'];
 export const MODES = ['economy','balanced','quality-first','custom'];
 const LEVELS = ['low','medium','high','critical'];
 const defaults = {low:12000,medium:30000,high:60000,critical:100000};
+export const ADAPTATION_MIN_SAMPLE=5;
 const object = x => x && typeof x==='object' && !Array.isArray(x);
+const valid = x => Number.isSafeInteger(x)&&x>=0;
 const critical = /\b(auth(?:entication|orization)?|oauth|payments?|billing|security|secrets?|permissions?|migrations?|credentials?|encryption|production|release|deploy|data loss|access control)\b/i;
+export const verificationDigest=(config={},rulesKey=null)=>createHash('sha256').update(JSON.stringify([
+  config.verification??null,config.quality??null,config.checks??null,config.setup??null,config.limits??null,
+  config.protectedPaths??null,config.codex??null,config.resources??null,config.parallel??null,
+  config.supervision??null,config.skills??null,rulesKey??null
+])).digest('hex');
 
 export function resourceConfig(r) {
   if (r===undefined) return undefined;
@@ -32,7 +40,7 @@ export function taskLevel(task, domains=[], paths=[]) {
   return 'medium';
 }
 
-export function route(c,{role,task,domains=[],paths=[],attempt=1,goal,minimumLevel}={}){
+export function route(c,{role,task,domains=[],paths=[],attempt=1,goal,minimumLevel,effort,verification}={}){
   const inferred=taskLevel(task,domains,paths);
   let level=minimumLevel && LEVELS.indexOf(minimumLevel)>LEVELS.indexOf(inferred)?minimumLevel:inferred;
   if (critical.test(JSON.stringify(goal||{}))) level='critical';
@@ -43,12 +51,81 @@ export function route(c,{role,task,domains=[],paths=[],attempt=1,goal,minimumLev
   if (c.mode==='quality-first') i=Math.min(3,i+1);
   if (attempt>1) i=Math.min(3,Math.max(i+1,2));
   if (level==='critical') i=3;
-  const tier=TIERS[i];
-  return {level,tier,model:c.models[tier],estimate:c.taskTokens[level]};
+  let tier=TIERS[i],model=c.models[tier];
+  const adaptation={applied:false,reason:'insufficient comparable technical outcomes',minimumSample:ADAPTATION_MIN_SAMPLE};
+  const profile=JSON.stringify([role,task?.kind||'fix',level,[...new Set([...(domains||[]),...(task?.domains||[])])].sort(),effort||null,verification||null]);
+  if(c.adaptationEnabled!==false&&role==='developer' && validModel(effort) && validModel(verification) && ['low','medium'].includes(level) && c.mode!=='quality-first' && attempt===1 && Array.isArray(c.modelEvidence)) {
+    const base=c.modelEvidence.find(x=>x.profile===profile&&x.model===model);
+    const eligible=c.modelEvidence.filter(x=>x.profile===profile&&x.n>=ADAPTATION_MIN_SAMPLE&&x.successes===x.n&&
+      validModel(x.model)&&x.model!==model&&Object.entries(c.models).some(([candidateTier,candidate])=>candidate===x.model&&TIERS.indexOf(candidateTier)<i));
+    if(base?.n>=ADAPTATION_MIN_SAMPLE&&base.successes===base.n&&eligible.length) {
+      const baseMedian=base.medianTokens;
+      eligible.sort((a,b)=>a.medianTokens-b.medianTokens);
+      const candidate=eligible[0],candidateMedian=candidate.medianTokens;
+      if(valid(baseMedian)&&valid(candidateMedian)&&candidateMedian<=baseMedian*0.9) {
+        const selected=Object.entries(c.models).find(([candidateTier,value])=>value===candidate.model&&TIERS.indexOf(candidateTier)<i);
+        if(selected) {
+          tier=selected[0];model=candidate.model;
+          adaptation.applied=true;adaptation.reason='same project and task profile, '+candidate.n+' of '+candidate.n+' technically successful runs; median reported tokens lower by at least 10%';
+          adaptation.sample={candidate:candidate.n,baseline:base.n};adaptation.medianTokens={candidate:candidateMedian,baseline:baseMedian};
+        }
+      }
+    }
+  }
+  return {level,tier,model,estimate:c.taskTokens[level],adaptation};
+}
+function validModel(value) {return typeof value==='string'&&value.length>0;}
+
+export function executionHistory(runs=[]) {
+  const grouped=new Map();
+  for(const run of runs.slice(0,100)) {
+    if(!['ready','failed','blocked'].includes(run.status)||run.unknownUsageCalls>0||!valid(run.reportedTokens)||!run.agentUsage?.length||
+       run.agentUsage.some(c=>!c.known)||run.tasks?.length!==1||!['Direct','Standard','Full'].includes(run.execution?.mode)) continue;
+    const task=run.tasks[0],developer=run.agentUsage.filter(c=>c.role==='developer');
+    const models=[...new Set(developer.map(c=>c.model).filter(validModel))];
+    const command=run.config?.codex?.command||[],at=command.indexOf('--effort');
+    const effort=at>=0?command[at+1]:null;
+    if(!developer.length||models.length!==1||!validModel(effort)) continue;
+    const profile=JSON.stringify([task.kind||'fix',taskLevel(task),[...new Set(task.domains||[])].sort(),verificationDigest(run.config,run.rulesKey)]);
+    const key=JSON.stringify([profile,models[0],effort,run.execution.mode]);
+    const row=grouped.get(key)||{profile,model:models[0],effort,mode:run.execution.mode,n:0,successes:0,totalTokens:0,tokenSamples:[]};
+    const complete=run.status==='ready'&&!!run.finalEvidence?.length&&run.gateHistory?.at(-1)?.stage==='final'&&run.gateHistory.at(-1).checks?.every(c=>c.passed)&&!run.incidents?.some(i=>!i.resolvedBy);
+    row.n++;if(complete) row.successes++;row.totalTokens+=run.reportedTokens;row.tokenSamples.push(run.reportedTokens);
+    grouped.set(key,row);
+  }
+  return [...grouped.values()];
+}
+
+function adaptExecution(route,state,history) {
+  if(state.config.adaptation?.enabled===false||route.mode!=='Direct'||!history?.length) return route;
+  const task=route.task,level=taskLevel(task),domains=[...new Set(task.domains||[])].sort();
+  const profile=JSON.stringify([task.kind||'fix',level,domains,verificationDigest(state.config,state.rulesKey)]);
+  let developerModel;
+  if(state.config.resources) developerModel=routeForModel(state.config.resources,task,state.goal);
+  else developerModel=state.config.codex?.models?.developer;
+  const command=state.config.codex?.command||[],at=command.indexOf('--effort'),effort=at>=0?command[at+1]:null;
+  if(!validModel(developerModel)||!validModel(effort)) return route;
+  const rows=history.filter(x=>x.profile===profile&&x.model===developerModel&&x.effort===effort);
+  const direct=rows.find(x=>x.mode==='Direct'),standard=rows.find(x=>x.mode==='Standard');
+  if(!direct||!standard||direct.n<ADAPTATION_MIN_SAMPLE||standard.n<ADAPTATION_MIN_SAMPLE||
+      direct.successes/direct.n>0.6||standard.successes!==standard.n) return route;
+  const directCost=direct.successes?direct.totalTokens/direct.successes:Infinity;
+  const standardCost=standard.totalTokens/standard.successes;
+  const median=values=>{const sorted=[...values].sort((a,b)=>a-b);return (sorted[(sorted.length-1)>>1]+sorted[sorted.length>>1])/2;};
+  const stable=sample=>{const mid=median(sample);return Number.isFinite(mid)&&sample.every(n=>mid===0?n===0:n<=mid*2&&n>=mid/2);};
+  if(!stable(direct.tokenSamples)||!stable(standard.tokenSamples)||!(standardCost<=directCost*0.9)) return route;
+  const adjusted={...route,mode:'Standard',roles:['developer','reviewer'],reason:'Evidence-based adjustment: the same project task profile had repeated Direct failures; Standard had '+standard.successes+'/'+standard.n+' technical passes and lower total tokens per successful run.',
+    adaptation:{applied:true,from:'Direct',to:'Standard',minimumSample:ADAPTATION_MIN_SAMPLE,sample:{direct:direct.n,standard:standard.n},successRate:{direct:direct.successes/direct.n,standard:1},tokensPerSuccess:{direct:Number.isFinite(directCost)?directCost:null,standard:standardCost}}};
+  delete adjusted.proof;
+  return adjusted;
+}
+function routeForModel(resources,task,goal) {
+  const tier=route(resources,{role:'developer',task,goal}).tier;
+  return resources.models[tier];
 }
 
 export function createResourceState(runs=[], config) {
-  const samples={};
+  const samples={},modelSamples=new Map();
   if(config) for (const run of runs.filter(r=>r.status==='ready').slice(0,20)) {
     if (!Array.isArray(run.resources?.calls)) continue;
     for (const index of run.tasks.keys()) {
@@ -63,7 +140,35 @@ export function createResourceState(runs=[], config) {
     values.sort((a,b)=>a-b);
     return [level,{count:values.length,median:values[Math.floor(values.length/2)]}];
   }));
-  return {calls:[],alerts:[],progress:[],advisories:[],history,stop:null};
+  for(const run of runs.slice(0,100)) {
+    if(!['ready','failed','blocked'].includes(run.status)||run.unknownUsageCalls>0||!Array.isArray(run.tasks)||!Array.isArray(run.resources?.calls)) continue;
+    const final=run.gateHistory?.at(-1);
+    const technicalSuccess=run.status==='ready'&&!!run.finalEvidence?.length&&final?.stage==='final'&&final.checks?.every(c=>c.passed)&&
+      !run.incidents?.some(i=>!i.resolvedBy);
+    const byTask=new Map();
+    for(const call of run.resources.calls.filter(c=>c.role==='developer'&&Number.isInteger(c.taskIndex)&&c.known&&validModel(c.model)&&valid(c.tokens))) {
+      const task=run.tasks[call.taskIndex];
+      if(!task) continue;
+      const command=run.config?.codex?.command||[],effortIndex=command.indexOf('--effort'),effort=effortIndex>=0?command[effortIndex+1]:null;
+      if(!validModel(effort)) continue;
+      const level=call.level||taskLevel(task);
+      const profile=JSON.stringify(['developer',task.kind||'fix',level,[...new Set(task.domains||[])].sort(),effort,verificationDigest(run.config,run.rulesKey)]);
+      const key=JSON.stringify([profile,call.model]);
+      const entry=byTask.get(key)||{profile,model:call.model,tokens:0};
+      entry.tokens+=call.tokens;byTask.set(key,entry);
+    }
+    for(const row of byTask.values()) {
+      const key=JSON.stringify([row.profile,row.model]);
+      const entry=modelSamples.get(key)||{profile:row.profile,model:row.model,n:0,successes:0,tokens:[]};
+      entry.n++;if(technicalSuccess) entry.successes++;
+      entry.tokens.push(row.tokens);modelSamples.set(key,entry);
+    }
+  }
+  const modelEvidence=[...modelSamples.values()].map(({profile,model,n,successes,tokens})=>{
+    tokens.sort((a,b)=>a-b);
+    return {profile,model,n,successes,medianTokens:(tokens[(tokens.length-1)>>1]+tokens[tokens.length>>1])/2};
+  });
+  return {calls:[],alerts:[],progress:[],advisories:[],history,modelEvidence,stop:null};
 }
 export function recordCall(s,c,call,{warn=true}={}) {
   s.calls.push(call);
@@ -160,7 +265,7 @@ export function executionRoute(state, catalog) {
     task.paths=paths;
     if (proof.focused) task.acceptance[0].scope='unit';
     if (proof.gate) task.acceptance[0].scope=localGate.scope;
-    return {mode:'Direct',reason:'Single target with machine-checkable evidence',roles:['developer'],task,proof};
+    return adaptExecution({mode:'Direct',reason:'Single target with machine-checkable evidence',roles:['developer'],task,proof},state,state.executionHistory);
   }
   if (!ui && !path && !review && !/\b(?:logic|calculation|subtotal|formatting|rounding|validation|function|algorithm|fix|implement|change|update|add|remove|correct|repair)\b|логик|вычислен|округлен|функци|исправ|добав|измени|обнов/i.test(text))
     return full('No bounded change or evidence path identified');

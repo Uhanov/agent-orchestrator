@@ -75,6 +75,11 @@ test('stats CLI returns JSON for the archived comparison without a provider',asy
   assert.equal(r.pairs[0].delta,4294);
   assert.equal(r.summary.tokens.median,55098);
   assert.equal(r.summary.acceptanceKnown,0);
+  assert.equal(r.cohorts[0].evidence.level,'insufficient');
+  const chat=execFileSync(process.execPath,['src/cli.mjs','stats','--checkout','--compare','--format','chat'],{encoding:'utf8'});
+  assert.match(chat,/^## Execution Analytics/);
+  assert.doesNotMatch(chat,/\u001b\[/);
+  assert.match(chat,/one controlled pair; not a population estimate/);
 });
 
 test('unknown usage, unlinked goals and mixed model cohorts cannot prove savings',async()=>{
@@ -88,6 +93,42 @@ test('unknown usage, unlinked goals and mixed model cohorts cannot prove savings
   assert.equal(report.tasks[2].total,null);
   assert.equal(report.tasks[2].input,null);
   assert.doesNotMatch(JSON.stringify(report),/private/);
+});
+
+test('execution metrics separate orchestration overhead, provider work and Skill states',()=>{
+  const record=runMetrics({id:'run-evidence',status:'ready',createdAt:'2026-01-01T00:00:00Z',completedAt:'2026-01-01T00:00:02Z',
+    agentCalls:1,reportedTokens:12,unknownUsageCalls:0,agentUsage:[{role:'developer',known:true,reportedTokens:12,inputTokens:10,cachedInputTokens:4,outputTokens:2,
+      promptBytes:123,toolCalls:3,skillsSupplied:[{id:'frontend'}],skillsUsed:['frontend'],model:'model-a'}],
+    execution:{mode:'Direct',selectedSkills:['frontend'],task:{kind:'fix',domains:['ui']}},tasks:[{kind:'fix',domains:['ui'],acceptance:[{scope:'unit'}]}],
+    gateHistory:[{stage:'final',checks:[{passed:true,reused:false}]}],verificationMs:20,orchestratorOverhead:{cpuMs:7,rssBytes:4096}},'cart');
+  assert.equal(record.strategy,'Managed Direct');
+  assert.equal(record.input,10);
+  assert.equal(record.cached,4);
+  assert.equal(record.uncached,6);
+  assert.equal(record.output,2);
+  assert.equal(record.toolCalls,3);
+  assert.equal(record.promptBytes,123);
+  assert.equal(record.cpuMs,7);
+  assert.equal(record.rssBytes,4096);
+  assert.deepEqual(record.selected,['frontend']);
+  assert.deepEqual(record.supplied,['frontend']);
+  assert.deepEqual(record.used,['frontend']);
+});
+
+test('recommendations stay baseline below five owner-accepted observations and distinguish explicit acceptance',()=>{
+  const rows=[];
+  for(let i=0;i<4;i++) rows.push({source:'orchestrator',session:'d'+i,task:'d'+i,project:'cart',strategy:'Managed Direct',mode:'Direct',
+    model:'model-a',effort:'low',complexity:'low',kind:'ui',domains:['ui'],parallelism:'sequential',status:'ready',accepted:true,total:100,partial:false,start:'2026-01-01'});
+  for(let i=0;i<5;i++) rows.push({source:'orchestrator',session:'s'+i,task:'s'+i,project:'cart',strategy:'Managed Standard',mode:'Standard',
+    model:'model-a',effort:'low',complexity:'low',kind:'ui',domains:['ui'],parallelism:'sequential',status:'ready',accepted:true,total:200,partial:false,start:'2026-01-01'});
+  const sparse=analyze(rows);
+  assert.equal(sparse.recommendations[0].action,'keep deterministic routing');
+  assert.equal(sparse.summary.acceptanceKnown,9);
+  rows.push({source:'orchestrator',session:'d4',task:'d4',project:'cart',strategy:'Managed Direct',mode:'Direct',model:'model-a',effort:'low',
+    complexity:'low',kind:'ui',domains:['ui'],parallelism:'sequential',status:'ready',accepted:true,total:100,partial:false,start:'2026-01-01'});
+  const evidence=analyze(rows);
+  assert.equal(evidence.recommendations[0].action,'consider Managed Direct');
+  assert.equal(evidence.recommendations[0].applied,false);
 });
 
 test('linked external completion retains failed costs and excludes the rest of the parent session',async t=>{
