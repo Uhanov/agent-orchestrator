@@ -126,6 +126,7 @@ export function linkedTasks(turns) {
   });
 }
 function consume(a,e,root) {
+  if(date(e.timestamp)) a.lastEvent=date(e.timestamp);
   const p=e.payload||{};
   if (e.type==='session_meta') {
     const dir=p.cwd && resolve(p.cwd);

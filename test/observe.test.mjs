@@ -165,3 +165,27 @@ test('late cumulative baseline, reset and missing usage stay unknown',async t=>{
     assert.ok(r.unknown.tokens);
   }
 });
+
+test('persistent observer recovers silent notifications and downtime, rejects duplicates, serves offline status',async t=>{
+  const {observerService}=await import('../src/observerService.mjs');
+  const {root,init,file,options,events}=await fixture(t);
+  await init(event(10,1)+msg('task_started','first'));
+  const opts={...options,reconcileMs:100,subscribe:()=>({on(){},close(){}})};
+  const status=()=>observerService(root,{cache:opts.cache,status:true});
+  const stop=await observerService(root,opts);
+  try {
+    await assert.rejects(observerService(root,opts),/already running/);
+    await appendFile(file,event(30,2)+msg('task_complete','first'));
+    for(let i=0;i<60&&!(await status()).latest;i++) await new Promise(resolve=>setTimeout(resolve,50));
+    assert.equal((await status()).latest.total,20);
+    assert.equal(events.at(-1).overhead.agentCalls,0);
+  } finally {await stop();}
+  await appendFile(file,msg('task_started','second')+event(40,3)+msg('task_complete','second'));
+  const restart=await observerService(root,opts);
+  await restart();
+  await rm(file);
+  const state=await status();
+  assert.equal(state.latest.turn,'second');
+  assert.equal(state.latest.total,10);
+  assert.equal(state.health,'stopped');
+});

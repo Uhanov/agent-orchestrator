@@ -1,6 +1,6 @@
 import {passiveSummary} from './guardian.mjs';
 import { watch } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
+import { open, lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, sep, basename, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -17,7 +17,7 @@ const inside=(root,file)=>{
 export async function observe(project,{
   home=process.env.CODEX_HOME||join(homedir(),'.codex'),
   cache=process.env.AUTODEV_STATS_DIR||join(homedir(),'.cache','agent-orchestrator'),
-  thread=process.env.CODEX_THREAD_ID, emit=console.log, once=false, subscribe=watch, reconcileMs=30000
+  thread=process.env.CODEX_THREAD_ID, emit=console.log, once=false, subscribe=watch, heartbeat=()=>{}, reconcileMs=30000
 }={}) {
   const {version}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
   const connected=Date.now();
@@ -57,7 +57,7 @@ export async function observe(project,{
     const key=JSON.stringify([guardian.turn,guardian.reason]);
     guardian.notify=!!guardian.reason && notices.get(record?.session)!==key;
     if(record) notices.set(record.session,key);
-    emit({version,completions,observerMs:performance.now()-started,strategy:'Native',management:'unavailable for the existing chat',guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
+    emit({lastEvent:value?.lastEvent??null,offset:value?.offset??null,version,completions,observerMs:performance.now()-started,strategy:'Native',management:'unavailable for the existing chat',guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
       sessionUsage:record?{input:record.input,cached:record.cached,uncached:record.uncached,output:record.output,total:record.total}:null,
       partial:record?.partial??true,storage,overhead:{agentCalls:0,promptBytes:0,checks:0,worktrees:0,
         cpuMs:(used.user+used.system)/1000,elapsedMs:performance.now()-begin,rssBytes:process.memoryUsage.rss(),
@@ -155,11 +155,22 @@ export async function observe(project,{
   }
   async function refresh(initial=false) {
     if(closed) return;
+    if(!initial) {
+      let readable=true;
+      try {
+        await readdir(dir);
+        for(const [file,entry] of states) if(entry.value.session&&!entry.value.nestedWorkspace) {
+          const handle=await open(file,'r');
+          await handle.close();
+        }
+      } catch {readable=false;}
+      heartbeat(readable,Object.fromEntries([...states.values()].filter(x=>x.value.session&&!x.value.nestedWorkspace).map(({value})=>[value.session,{at:value.lastEvent,offset:value.offset}])));
+    }
     const now=new Date();
     const day=join(dir,String(now.getFullYear()),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0'));
     for(const path of [dir,dirname(dirname(day)),dirname(day),day]) {
       if(await realpath(path).catch(()=>null)!==path) continue;
-      followDirectory(path);
+      if(!watcher) followDirectory(path);
       if(!initial && (path===dir || path===day)) {
         for(const name of await readdir(path).catch(()=>[]))
           if(name.endsWith('.jsonl') && !recent.has(join(path,name))) queue(null,join(path,name));
@@ -179,14 +190,14 @@ export async function observe(project,{
   function fallback() {
     watcher?.close();watcher=null;
     scope='limited';
-    if(closed || recovery) return;
+    if(closed) return;
     followDirectory(dir);
     if(current) {
       followDirectory(dirname(current));
       followFile(current,states.get(current)?.ino);
     }
     void refresh(true);
-    recovery=setInterval(refresh,reconcileMs);
+    recovery??=setInterval(refresh,reconcileMs);
   }
   function queue(_,name) {
     if(closed || !name?.endsWith('.jsonl')) return;
@@ -259,6 +270,7 @@ export async function observe(project,{
       }
       if(found && states.size>=8) break;} catch {report('source unavailable');}
     }
+    if(!once && !recovery) recovery=setInterval(refresh,reconcileMs);
     if(!found) report('no matching session');
   } catch {await close();report('source or watch unavailable');}
   return close;

@@ -18,7 +18,7 @@ const usage = `Autodev — bounded local autonomous development
   autodev init [--preset auto|generic]
   autodev setup [--preview|--apply]
   autodev doctor [--format json]
-  autodev observe [--project DIR] [--once] [--format terminal|chat|json|jsonl]
+  autodev observe [--project DIR] [--once|--status] [--format terminal|chat|json|jsonl]
   autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format terminal|chat|json]
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
@@ -43,7 +43,7 @@ function show(s) {
 let output;
 async function main() {
   const { values, positionals } = parseArgs({ options: {
-    once:{type:'boolean'},compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'},
+    status:{type:'boolean'},once:{type:'boolean'},compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'},
     format:{type:'string'}, project: { type:'string', multiple:true }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}, apply:{type:'boolean'}, preview:{type:'boolean'}
   }, allowPositionals: true });
   const [cmd, id, ...extra] = positionals;
@@ -51,11 +51,21 @@ async function main() {
   values.project=projects.at(-1);
   if(cmd==='observe' && !values.help) {
     if(id || projects.length!==1 || (values.format && !['terminal','chat','json','jsonl'].includes(values.format)))
-      throw Error('Expected observe [--project DIR] [--once] [--format terminal|chat|json|jsonl]');
+      throw Error('Expected observe [--project DIR] [--once|--status] [--format terminal|chat|json|jsonl]');
     const {observe}=await import('./observe.mjs');
     const {codexRegistry}=await import('./capabilities.mjs');
     const {renderCompletion}=await import('./presentation.mjs');
-    const close=await observe(values.project,{once:values.once,emit:r=>{
+    const {observerService}=await import('./observerService.mjs');
+    if(values.status) {
+      const state=await observerService(values.project,{status:true});
+      if(['json','jsonl'].includes(values.format)) console.log(JSON.stringify(state));
+      else {
+        console.log('Observer · '+state.health+' · PID '+(state.pid??'unknown'));
+        if(state.latest && state.latestSample) console.log(renderCompletion(state.latestSample,state.latest,values.format));
+      }
+      return;
+    }
+    const close=await (values.once?observe:observerService)(values.project,{once:values.once,emit:r=>{
       if(['json','jsonl'].includes(values.format)) console.log(JSON.stringify({...r,discovery:codexRegistry(resolve(values.project),r)}));
       else if(r.completions.length) for(const t of r.completions) console.log(renderCompletion(r,t,values.format));
       else console.log(r.strategy+' · '+formatGuardian(r.guardian,r.session,r.sessionUsage)+' · '+r.scope+' · '+r.status);
@@ -63,6 +73,7 @@ async function main() {
     if(!values.once) for(const signal of ['SIGINT','SIGTERM']) process.once(signal,close);
     return;
   }
+  if(values.status) throw Error("--status requires observe");
   if(values.once) throw Error('--once requires observe');
   if(cmd==='stats' && !values.help) {
     if(id || (values.format && !['terminal','chat','json'].includes(values.format))) throw Error('Expected stats [--format terminal|chat|json]');
