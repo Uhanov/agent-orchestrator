@@ -12,6 +12,8 @@ Use `doctor --format json` when you need the capability matrix. Keep separate CL
 
 [Resource Guardian](../README.md#resource-guardian-and-context) is automatic. Relay a new notice once with the evidence and suggested action. Respect `guardian.notify` in JSONL. Keep session, turn and managed usage separate. Do not message the model, kill a process or restart a task in response to a passive warning. Check existing receipts before repeating any work. A slow tool is not proof of a hang. For a managed block, identify the retained candidate and required owner action. Keep technical completion, verification and user acceptance separate.
 
+Native observation does not dispatch subagents. A normal managed run is a separate CLI invocation, shown as Managed. Do not start it alongside the open chat unless the owner explicitly requests managed execution. For an explicit managed run, relay the selected strategy, core roles, specialty labels, their actual configured models, Skills and verification policy. Do not claim distinct specialist models unless the provider configuration selected them. Full requires a concrete planning, risk, scope or parallelization need; task length alone is not a reason.
+
 The observer cannot enforce mandatory controls. Preserve project requirements for independent evidence and managed execution. The following prompt explicitly requests a separate managed job. Complexity alone does not authorize one.
 
 ## Reusable setup prompt

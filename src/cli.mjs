@@ -56,7 +56,7 @@ async function main() {
     const {codexRegistry}=await import('./capabilities.mjs');
     const close=await observe(values.project,{once:values.once,emit:r=>{
       if(values.format) console.log(JSON.stringify({...r,discovery:codexRegistry(resolve(values.project),r)}));
-      else console.log(formatGuardian(r.guardian,r.session,r.sessionUsage)+' · '+r.scope+' · '+r.status);
+      else console.log(r.strategy+' · '+formatGuardian(r.guardian,r.session,r.sessionUsage)+' · '+r.scope+' · '+r.status);
     }});
     if(!values.once) for(const signal of ['SIGINT','SIGTERM']) process.once(signal,close);
     return;

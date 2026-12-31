@@ -50,14 +50,17 @@ export function codexRegistry(root,snapshot,cli,managed=null) {
   const separate={};
   if(cli?.status==='supported') {
     for(const [command,name] of [['resume','resume'],['mcp','mcp'],['fork','preserveContext']])
-      if(cli.commands.includes(command)) separate[name]={client:'supported'};
+      if((cli.commands||[]).includes(command)) separate[name]={client:'supported'};
     if(cli.model) separate.model={client:'supported'};
     if(cli.sandbox) separate.isolation={client:'supported'};
     if(cli.json) separate.stream={client:'supported'};
   }
-  return {...registry({workspace:root,client:session?'Codex':null,surface:'passive',session:session??null,
+  const value={...registry({workspace:root,client:session?'Codex':null,surface:'passive',session:session??null,
     threadMatch:snapshot?.threadMatch??null,observation:snapshot?.scope??'unavailable'},evidence),cli:cli && {...cli,
       capabilities:registry({surface:'separate-cli'},separate).capabilities}};
+  value.strategy=session?'Native':'Unavailable';
+  value.management='unavailable for the existing chat';
+  return value;
 }
 
 export async function discoverCapabilities(diagnosis,env=process.env) {
@@ -82,4 +85,14 @@ export async function discoverCapabilities(diagnosis,env=process.env) {
     diagnosis.provider.status==='available' && (diagnosis.provider.name!=='Codex CLI' ||
       (binary===diagnosis.provider.path && cli.status==='supported')));
   return {...report,guardian:snapshot?.guardian,usage:snapshot?.sessionUsage};
+}
+
+export function executionStrategy(report,{explicitManaged=false,required=[],permitManaged=true}={}) {
+  const native=required.length>0 && required.every(name=>report?.capabilities?.[name]?.initiate==='supported');
+  const managed=permitManaged && required.length>0 && required.every(name=>report?.capabilities?.[name]?.managed==='supported');
+  if(native && managed) return 'Native + Managed';
+  if(native) return 'Native';
+  if(explicitManaged && managed) return 'Managed';
+  if(required.length===0 && report?.scope?.surface==='passive' && report.scope.session) return 'Native';
+  return 'Unavailable';
 }

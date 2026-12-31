@@ -55,7 +55,7 @@ export async function observe(project,{
     const key=JSON.stringify([guardian.turn,guardian.reason]);
     guardian.notify=!!guardian.reason && notices.get(record?.session)!==key;
     if(record) notices.set(record.session,key);
-    emit({guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
+    emit({strategy:'Native',management:'unavailable for the existing chat',guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
       sessionUsage:record?{input:record.input,cached:record.cached,uncached:record.uncached,output:record.output,total:record.total}:null,
       partial:record?.partial??true,storage,overhead:{agentCalls:0,promptBytes:0,checks:0,worktrees:0,
         cpuMs:(used.user+used.system)/1000,elapsedMs:performance.now()-begin,rssBytes:process.memoryUsage.rss(),

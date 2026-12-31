@@ -2,7 +2,7 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
-## Approved migration · stage 3
+## Approved migration · stage 4
 
 The [target architecture and component map](../README.md#target-architecture) define the boundaries. The sequence below supersedes the older feature order. Stages 4–5 remain deferred. Keep Node dependency-free, preserve existing integrations and use the current event, state and analytics contracts with additive versioned fields. No automatic migration of active runs.
 
@@ -30,9 +30,13 @@ Local macOS overhead versus stage 2 commit `e56e289` used five alternating pairs
 
 ### 4. On-demand delegation and compatibility
 
-- Introduce module selection around existing entry points incrementally. For every extra executor require a task obligation, permission, bounded cost and an observable result. Use native subagents first. Preserve managed specialists, different approved models and providers, parallel workers and independent review when needed. Never let a provider switch evade a denial.
-- A single coordinator assigns compact scoped handoffs, dependency edges, ownership, budgets and evidence. Count nested work once. Require safe separation, cancellation and integration checks for parallel execution. Otherwise serialize or stop. Existing managed commands, configuration, reports and in-flight checkpoints must keep working.
-- Exit with offline contracts for a complex native-only task, independent review, a missing optional skill, mixed-provider handoff, overlapping writes and worker failure. Disable each optional module independently without removing required evidence.
+**Implemented in the managed router; Native remains passive.** See the README section on Orchestration on Demand. Existing Direct/Standard/Full execution, specialist contracts, role models, Skills, dependency planning, disjoint worktrees, checkpoints, gates and integration were reused.
+
+Routing now requires evidence for extra roles. Exact focused changes use one developer call. Connected multi-file changes can use one developer call when a relevant assertion provides evidence. A task without a reliable scope keeps a reviewer; an explicit planner, supervisor, risk finding or configured separable wave can request more. Domain specialties enrich the existing Developer role once, so they do not create extra calls. No specialty-specific provider or model capabilities were claimed. Parallel work still requires owner-configured worker capacity, graph validation, disjoint paths and reserved budget.
+
+Codex's current opened-chat adapter only observes. The managed CLI route is a separate provider invocation. Native delegation cannot be initiated or integrated into that chat. A Native + Managed bridge is not claimed. A failed managed worker leaves the candidate, worktree and receipts for checkpoint review.
+
+Local fake-agent fixtures verified a CSS task, a connected two-file task, opt-in parallel work, serialization for overlap and dependency, rejection and preservation after worker failure, low-budget serial fallback, reuse of successful gate evidence, and passive observation with no hidden call. Four deterministic routing fixtures compared prompt bytes and stage count with forced Full. The simple UI case used 4,642 bytes versus 25,055 bytes under forced Full. This is mock context volume, not real token savings. No real model was called.
 
 ### 5. Evidence before adaptation
 

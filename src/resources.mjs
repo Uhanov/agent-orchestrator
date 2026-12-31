@@ -109,19 +109,27 @@ export function executionRoute(state, catalog) {
   const {goal,config} = state;
   const text = normalizeRequirements(goal).riskText;
   const rules = catalog.rules;
-  const full = reason=>({mode:'Full',reason,roles:[
-    ...(state.supervision?['discovery']:[]),state.parallel?'parallelPlanner':'planner','developer','reviewer',
-    ...(state.supervision?['supervisor']:[])
-  ]});
-  if (state.parallel || state.supervision || goal.id || goal.acceptance.length || state.tasks.length)
-    return full('Structured scope, dependencies or existing plan');
-  if (/\b(planner|plan first|full orchestration|final review|browser|responsive|viewport|architecture|architectural|refactor|migration|multiple modules|cross.module|dependency|dependencies|monorepo|api|database|infrastructure)\b|архитектур|планировщик|рефактор|миграци|безопасност|авторизаци|несколько модул|зависимост/i.test(text) ||
-      /(?:require[ds]?|mandatory|always use|обязател).{0,32}(?:planner|планировщик)/i.test(rules) ||
-      text.length>350 || text.includes('\n')) return full('Planning or coordination required');
+  const full = (reason,parallelPlan=false)=>({mode:'Full',strategy:'Managed',reason,
+    roles:[...(state.supervision?['discovery']:[]),parallelPlan?'parallelPlanner':'planner','developer','reviewer',
+      ...(state.supervision?['supervisor']:[])],parallelPlan});
+  if(state.supervision) return full('Owner requested supervised discovery');
+  const explicitParallel=/\b(?:parallel|independent workstreams|delegate to agents|multiple agents|split into independent|run in parallel)\b|параллел|независим(?:ые|ых) задач|распределить между агентами/i.test(text);
+  const explicitPlan=/\b(?:planner|plan first|full orchestration|architect|architecture|architectural review|required planning)\b|планировщик|сначала составь план|архитектор/i.test(text) ||
+    /(?:require[ds]?|mandatory|always use|обязател).{0,32}(?:planner|планировщик)/i.test(rules);
+  const explicitRisk=/\b(?:security|authentication|authorization|payments?|billing|data migration|production deploy|cryptography|access control|architecture|database|schema|dependencies?|infrastructure)\b|безопасност|авторизаци|миграци.*данн/i.test(text);
+  const independentCriteria=goal.acceptance.length>1 && /\b(?:independent|separate|unrelated|parallel)\b|независим|отдельн/i.test(text);
+  const parallelPlan=!!state.parallel && (explicitParallel || independentCriteria || /\bboth\b|\b(two|several|multiple) (?:features|tasks|components|modules)\b|\bfeatures\b/i.test(text));
+  if(explicitPlan || explicitRisk || parallelPlan) return full(explicitPlan?'Owner requested planning or architecture':
+    explicitRisk?'High-risk domain requires additional evidence':'Independent workstreams have safe parallel capacity',parallelPlan);
   const files = catalog.files.filter(f=>!f.startsWith('.') && !f.startsWith('tools/') && !catalog.tests.includes(f));
-  const names = new Set(text.match(/[\w-]+(?:\/[\w.-]+)*\.(?:css|scss|less|tsx?|jsx?|mjs|vue|svelte|html|py|go|rs|md|txt)\b/gi) || []);
+  const names = new Set(text.match(/[\w-]+(?:\/[\w.-]+)*\.(?:css|scss|less|tsx?|jsx?|mjs|vue|svelte|html|py|go|rs|md|txt)(?![\w-])/gi) || []);
   const paths = files.filter(f=>names.has(f)||names.has(f.split('/').at(-1)));
-  if (names.size>1 || paths.length>1 || (text.match(/\b\w+\([^)]*\)/g)||[]).length>1) return full('Multiple or ambiguous targets');
+  const symbols=[...text.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]);
+  for(const symbol of symbols) {
+    const candidates=files.filter(f=>f.split('/').at(-1).replace(/\.[^.]+$/,'')===symbol);
+    if(candidates.length===1 && !paths.includes(candidates[0])) paths.push(candidates[0]);
+  }
+
   const css = /\b(?:css|scss|padding|margin|stylesheet)\b|отступ|стил[ья]/i.test(text);
   const ui = css || paths.some(p=>/\.(?:jsx|tsx|vue|svelte|html)$/.test(p)) || /\b(?:ui|button|component|label|modal|tooltip|jsx|tsx|vue|svelte)\b|компонент|кнопк|надпис/i.test(text);
   if (!paths.length && ui && !names.size) {
@@ -134,8 +142,8 @@ export function executionRoute(state, catalog) {
   const document = /\.(?:md|txt)$/i.test(paths[0]);
   const task = {title:goal.title,description:'Implement the owner goal within its stated scope.',kind:document?'docs':'fix',domains,goalCriteria:[],
     acceptance:[{description:goal.title,scope:'inspection'}]};
-  if (['high','critical'].includes(taskLevel(task,domains,paths)) || /\b(?:storage|schema|infra|auth|security|payments?)\b/i.test(text))
-    return full('Elevated project or task risk');
+  if (['critical'].includes(taskLevel(task,domains,paths)) || /\b(?:storage migration|schema migration|infrastructure rollout)\b/i.test(text))
+    return full('Critical changes require explicit coordination');
   const review = /\b(?:reviewer|independent review|code review|peer review|review required|mandatory review|require(?:d|s)? (?:a )?review|review all changes)\b|ревью|независимая проверка/i.test(text+'\n'+rules);
   const path = paths[0];
   const literal = text.match(/(?:replace|change|замени(?:ть)?)\s+["“]([^"”\n]+)["”]\s+(?:with|to|на)\s+["“]([^"”\n]+)["”]/i);
@@ -148,16 +156,23 @@ export function executionRoute(state, catalog) {
   else if (!compound && property && /\.(?:css|less|scss)$/.test(path)) proof={property:property.slice(1)};
   else if (localGate) proof={gate:localGate.id};
   else if (!css && catalog.tests.length && catalog.approved.size) proof={focused:true};
-  if (path && (ui || (document && proof?.replace)) && proof && !review && !/browser|responsive|viewport|адаптив|браузер/i.test(text)) {
-    task.paths=[path];
+  if (paths.length>0 && path && (ui || !document || proof?.replace) && proof && !review && !/browser|responsive|viewport|адаптив|браузер/i.test(text)) {
+    task.paths=paths;
     if (proof.focused) task.acceptance[0].scope='unit';
     if (proof.gate) task.acceptance[0].scope=localGate.scope;
     return {mode:'Direct',reason:'Single target with machine-checkable evidence',roles:['developer'],task,proof};
   }
-  if (!ui && !path && !review && !/\b(?:logic|calculation|subtotal|formatting|rounding|validation|function|algorithm)\b|логик|вычислен|округлен|функци/i.test(text))
-    return full('Scope needs clarification through planning');
-  if (!css && !document && !literal && !(review && !ui && !path)) task.acceptance[0].scope='unit';
-  return {mode:'Standard',reason:review?'Independent review required':'Bounded work needs independent evidence review',roles:['developer','reviewer'],task};
+  if (!ui && !path && !review && !/\b(?:logic|calculation|subtotal|formatting|rounding|validation|function|algorithm|fix|implement|change|update|add|remove|correct|repair)\b|логик|вычислен|округлен|функци|исправ|добав|измени|обнов/i.test(text))
+    return full('No bounded change or evidence path identified');
+  if (!css && !document && !literal && (paths.length>0 || proof?.focused) && !(review && !ui && !path)) task.acceptance[0].scope='unit';
+  const structured=goal.acceptance.length>1 || paths.length>1 || goal.id;
+  const roles=review || structured || !paths.length || ['high','critical'].includes(taskLevel(task,domains,paths))
+    ?['developer','reviewer']:['developer'];
+  task.paths=paths;
+  return {mode:roles.length>1?'Standard':'Direct',strategy:'Managed',
+    reason:review?'Owner requires independent review':structured?'Bounded task supplied with structured criteria':
+      roles.length>1?'Risk requires independent evidence':'One bounded task assigned to one executor',
+    roles,task,parallelPlan:false};
 }
 
 // Advisory only. Never promote a default estimate to a hard ceiling.

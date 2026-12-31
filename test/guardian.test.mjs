@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {action,telemetry,passiveSummary,managedSummary,guardianMode,admission} from '../src/guardian.mjs';
-import {registry,codexRegistry} from '../src/capabilities.mjs';
+import {registry,codexRegistry,executionStrategy} from '../src/capabilities.mjs';
 
 test('duration alone cannot establish a hang, successful results renew progress',()=>{
   const guard={start:0};
@@ -113,4 +113,23 @@ test('high cumulative spend during an active tool is not a hang or a hard budget
   assert.equal(g.timeout,true);
   assert.equal(g.plannerRisk,287351);
   assert.equal(g.raw,null);
+});
+
+test('native execution strategy never enables external control from observed subagents',()=>{
+  const report=codexRegistry('/project',{scope:'session',session:'chat',signals:['subagents']},{status:'supported'},true);
+  assert.equal(report.capabilities.subagents.client,'supported');
+  assert.equal(report.capabilities.subagents.observe,'supported');
+  assert.equal(report.capabilities.subagents.initiate,'unsupported');
+  assert.equal(report.capabilities.subagents.control,'unsupported');
+  assert.equal(executionStrategy(report,{explicitManaged:true,required:['subagents']}),'Unavailable');
+  assert.equal(executionStrategy(report),'Native');
+  assert.equal(executionStrategy(report,{explicitManaged:true,required:['budget']}),'Managed');
+});
+
+test('dynamic role specialties remain labels on one coding call',async()=>{
+  const {specializeTask}=await import('../src/roles.mjs');
+  assert.deepEqual(specializeTask({title:'Build a game UI with WebGL shaders',domains:['ui','core']}),
+    ['Game Developer','3D Engineer','Fullstack Engineer']);
+  assert.deepEqual(specializeTask({title:'Fix authorization checks',domains:['security']}),['Security Engineer']);
+  assert.deepEqual(specializeTask({title:'Add focused tests',kind:'test',domains:[]}),['QA Engineer']);
 });

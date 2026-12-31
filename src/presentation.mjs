@@ -69,7 +69,7 @@ export function snapshot(project, s, at = new Date().toISOString()) {
   const end = s.status === 'ready' ? s.completedAt : s.status === 'blocked' ? s.blockedAt : at;
   const elapsedMs = end && s.createdAt ? Date.parse(end)-Date.parse(s.createdAt) : null;
   return {runId:s.id,project:safeText(basename(project.root)), goal:safeText(s.goal.title), status:status(s.status), phase:phase(s.phase),
-    ...(s.execution?{execution:{mode:safeText(s.execution.mode),
+    ...(s.execution?{execution:{mode:safeText(s.execution.mode),strategy:s.execution.strategy??'Managed',source:s.execution.source??'separate-provider-cli',assignments:s.execution.assignments??[],
       selected:[...new Set([...(s.execution.selectedSkills||[]),...usage.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[])])].map(safeText),
       supplied:[...new Set(usage.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[]))].map(safeText),
       used:[...new Set(usage.flatMap(c=>c.skillsUsed||[]))].map(safeText)}}:{}),
@@ -102,7 +102,9 @@ export function renderSummary(s, markdown = true) {
   if(s.guardian) lines.push(formatGuardian(s.guardian,s.runId));
   if(s.usage?.input!=null) lines.push('Provider input '+s.usage.input+' (cached '+(s.usage.cached??'unknown')+') · output '+(s.usage.output??'unknown'));
   if(s.execution) {
+    lines.push('Strategy: '+text(s.execution.strategy||'Managed')+' · '+text(s.execution.source||'separate-provider-cli'));
     lines.push('Mode: '+text(s.execution.mode));
+    if(s.execution.assignments?.length) lines.push('Assignments: '+s.execution.assignments.map(a=>[a.role,...(a.specializations||[]),a.model||'provider default',...(a.skills||[])].map(text).join(' · ')).join(' | '));
     if(s.execution.selected.length) lines.push('Skills selected: '+s.execution.selected.map(text).join(', ')+
       ' | Supplied: '+(s.execution.supplied.map(text).join(', ')||'none')+' | Provider-confirmed use: '+(s.execution.used.map(text).join(', ')||'unconfirmed'));
   }
@@ -142,7 +144,7 @@ export function presenter(format, write = console.log, {tty = false} = {}) {
     if(e.type==='run.started') { write(`${format==='chat'?'## ':''}Agent Orchestrator\n${safeText(e.state.project)} · ${format==='chat'?md(e.state.goal):safeText(e.state.goal)} · Running`); return; }
     if(e.type==='execution.selected') {
       const d=e.data;
-      write([d.mode,d.reason,d.roles,'First model: '+d.model,'Skills selected: '+d.skills,d.policy+' / '+d.profile].map(format==='chat'?md:safeText).join(' · '));
+      write([d.strategy,d.source,d.mode,d.reason,d.roles,d.assignmentText,'Dependencies: '+d.dependencies,'First model: '+d.model,'Skills selected: '+d.skills,d.policy+' / '+d.profile].map(format==='chat'?md:safeText).join(' · '));
       return;
     }
     if(e.type==='verification.completed' && e.data.checks?.length) {

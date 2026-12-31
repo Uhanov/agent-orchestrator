@@ -290,7 +290,7 @@ test('runtime QA baseline fails on original tree, candidate gates rerun and fina
   const scenario=[process.execPath,'-e',"(async()=>{const text=await (await fetch(process.env.AUTODEV_BASE_URL)).text();require('fs').writeFileSync(require('path').join(process.env.AUTODEV_QA_ARTIFACT_DIR,'response.json'),JSON.stringify({text}));if(text!=='ok')process.exit(1)})()"];
   const p=await setup('qa-feature',c=>({...c,qa:{start:server,readyPath:'/health',readyTimeoutSeconds:3,baseline:true},quality:{gates:[{id:'qa-feature',argv:scenario,stage:'both',scope:'integration',runtime:true,artifacts:['response.json']}]}}));
   const events=[];
-  const s=await startRun(p,'Fix feature',{}, {onEvent:e=>events.push(e)});
+  const s=await startRun(p,'Fix both features',{}, {onEvent:e=>events.push(e)});
   assert.equal(s.status,'ready',s.question);
   assert.equal(events.filter(e=>e.type==='artifact.created').length,3);
   assert.ok(events.at(-1).state.checks.some(h=>h.checks.some(c=>c.artifacts?.length)));
@@ -455,7 +455,7 @@ test('provider explicitly selects candidate workspace and role sandbox', async (
 test('presentation events track accepted state, retries and blocked resume without raw diagnostics', async () => {
   const p=await setup('repair');
   const events=[];
-  const s=await startRun(p,'Fix feature',{}, {onEvent:e=>events.push(e)});
+  const s=await startRun(p,'Fix both features',{}, {onEvent:e=>events.push(e)});
   assert.equal(s.status,'ready',s.question);
   assert.equal(events[0].type,'run.started');
   assert.equal(events.at(-1).type,'run.completed');
@@ -482,7 +482,7 @@ test('presentation events track accepted state, retries and blocked resume witho
 test('parallel presentation dispatches distinct running agent calls before completions',async()=>{
   const p=await setup('parallel-happy',parallelConfig);
   const events=[];
-  const s=await startRun(p,'Fix feature',{}, {onEvent:e=>events.push(e)});
+  const s=await startRun(p,'Fix both features',{}, {onEvent:e=>events.push(e)});
   assert.equal(s.status,'ready',s.question);
   const starts=events.filter(e=>e.type==='agent.started'&&e.data.role==='developer');
   assert.equal(starts.length,2);
@@ -643,11 +643,14 @@ async function cartRun(id, {full=false,skills=false,goal,rule='',models,alreadyG
   return {state,events,stats};
 }
 
-for (const [id,mode,calls] of [['css','Direct',1],['ui','Direct',1],['logic','Standard',2],['modules','Full',4]]) {
+for (const [id,mode,calls] of [['css','Direct',1],['ui','Direct',1],['logic','Standard',2],['modules','Direct',1]]) {
   test('adaptive cart '+id+' verifies evidence and measures prompt volume',async()=>{
     const {state,events,stats}=await cartRun(id,{skills:id==='css'});
     assert.equal(state.status,'ready',state.question);
     assert.equal(state.execution.mode,mode);
+    assert.equal(state.execution.strategy,'Managed');
+    assert.equal(state.execution.source,'separate-provider-cli');
+    assert.equal(state.execution.assignments.length,state.execution.roles.length);
     if (id==='ui') {
       const [baseline,task]=state.gateHistory;
       assert.equal(baseline.stage,'baseline');
@@ -709,8 +712,8 @@ test('checkpoint retains partial edits on metered provider failure and rejects f
   await writeFile(target,'partial');
   const next=await resumeRun(p,first.id,'provider restored');
   assert.equal(next.status,'ready',next.question);
-  assert.deepEqual(next.agentUsage.map(c=>c.role),['planner','developer','developer','reviewer','reviewer']);
-  assert.equal(next.reportedTokens,75);
+  assert.deepEqual(next.agentUsage.map(c=>c.role),['developer','developer','reviewer','reviewer']);
+  assert.equal(next.reportedTokens,60);
   await assert.rejects(resumeRun(p,next.id,'improve'),/already accepted/);
 });
 
@@ -770,7 +773,7 @@ test('checkpoint collapses a duplicate internal parallel plan only for identical
 
 test('checkpoint stops repeated guidance and refuses another call at the weighted budget',async()=>{
   const p=await setup('decision');
-  const first=await startRun(p,'Fix feature');
+  const first=await startRun(p,'Plan first and fix feature');
   const again=await resumeRun(p,first.id,'same guidance');
   const stopped=await resumeRun(p,first.id,'same guidance');
   assert.match(stopped.question,/Anti-loop/);

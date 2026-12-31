@@ -2,6 +2,7 @@ import { normalizeRequirements } from './contracts.mjs';
 import { affectedTests, focusedGates, discoverImpact, applyImpact, limitsFor, forbidden } from './impact.mjs';
 import { event, safeText } from './presentation.mjs';
 import { modelFor } from './providers.mjs';
+import { specializeTask } from './roles.mjs';
 import { admission } from './guardian.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
 import { mkdir, stat, readFile, realpath } from 'node:fs/promises';
@@ -109,18 +110,25 @@ function session(project, state, onEvent) {
   let catalog, limits, selectedSkills;
   async function directCheck(paths,tree,criteria,checks) {
     const {proof,task} = state.execution;
-    const path = task.paths[0];
-    assert(paths.length===1 && paths[0]===path && criteria.length===1,'Direct requires exactly one changed target.');
-    const contents = async ref=>{
-      const entry=await git(state.worktree,'ls-tree',ref,'--',path);
-      assert(/^100(?:644|755) blob /.test(entry),'Direct requires a regular tracked file.');
-      const result=await execute(['git','show',ref+':'+path],{cwd:state.worktree});
-      assert(passed(result),'Unable to inspect Direct target.');
-      return {mode:entry.slice(0,6),text:result.stdout};
-    };
-    const before=await contents(state.base), after=await contents(tree);
-    const evidence=directEvidence(proof,criteria[0],before.text,after.text,checks);
-    assert(before.mode===after.mode && evidence,'Direct could not verify the exact edit or its focused evidence. Inspect the candidate.');
+    assert(paths.length>0 && paths.every(p=>task.paths.some(scope=>p===scope||p.startsWith(scope+'/'))) && criteria.length===1,
+      'Direct changed files must remain within its declared target scope.');
+    let evidence;
+    if(proof.gate || proof.focused) evidence=directEvidence(proof,criteria[0],null,null,checks);
+    else {
+      assert(paths.length===1 && task.paths.length===1,'Exact Direct proof requires one target file.');
+      const path=task.paths[0];
+      const contents = async ref=>{
+        const entry=await git(state.worktree,'ls-tree',ref,'--',path);
+        assert(/^100(?:644|755) blob /.test(entry),'Direct requires a regular tracked file.');
+        const result=await execute(['git','show',ref+':'+path],{cwd:state.worktree});
+        assert(passed(result),'Unable to inspect Direct target.');
+        return {mode:entry.slice(0,6),text:result.stdout};
+      };
+      const before=await contents(state.base), after=await contents(tree);
+      evidence=directEvidence(proof,criteria[0],before.text,after.text,checks);
+      assert(before.mode===after.mode,'Direct target file mode changed.');
+    }
+    assert(evidence,'Direct could not verify the exact edit or its focused evidence. Inspect the candidate.');
     return {verdict:'pass',evidence:[evidence],findings:[]};
   }
   const evidenceKey=(criteria,checks)=>fingerprintOf([criteria,checks.map(({id,scope,tree,seq,argv})=>[id,scope,tree,seq,argv])]);
@@ -164,6 +172,7 @@ function session(project, state, onEvent) {
     assert(!denied,denied);
   }
   async function invoke(role,params,cwd,n) {
+    if(role==='developer' && params.task) params={...params,specializations:specializeTask(params.task,state.goal)};
     let config=state.config, telemetry, prompt;
     const policy = selectVerificationProfile(config,{rules:catalog.rules,goal:state.goal,tasks:state.tasks,domains:params.domains});
     const compact = state.execution?.mode==='Direct' || config.verification?.mode === 'targeted' || selectVerificationProfile(config,{rules:catalog.rules,goal:state.goal}).selectedProfile === 'targeted';
@@ -834,18 +843,26 @@ function session(project, state, onEvent) {
       selectedSkills=await skillContext(project.root,state.config.skills,'developer',{goal:state.goal,task:execution.task},catalog.skillFiles);
       const first=execution.roles[0];
       const firstModel=resources ? route(resources,{role:first,task:execution.task,goal:state.goal}).model : modelFor(state.config,first);
-      const choice={mode:execution.mode,reason:execution.reason,roles:execution.roles.join(', '),model:firstModel?safeText(firstModel):'provider default',
-        skills:selectedSkills.skills.map(s=>s.id).join(', ') || 'none',policy:policy.policy,profile:verificationDecision([],execution.task?.domains||[]).selectedProfile};
+      execution.strategy='Managed';
+      execution.source='separate-provider-cli';
+      execution.assignments=execution.roles.map(role=>({role,specializations:role==='developer'?specializeTask(execution.task,state.goal):[],
+        model:resources?route(resources,{role,task:execution.task,goal:state.goal}).model??null:modelFor(state.config,role)??null,
+        skills:role==='developer'?selectedSkills.skills.map(s=>s.id):[]}));
+      const choice={strategy:execution.strategy,source:execution.source,mode:execution.mode,
+        reason:execution.reason,roles:execution.assignments.map(x=>x.role+(x.specializations.length?' ['+x.specializations.join(', ')+']':'')).join(', '),
+        assignments:execution.assignments,assignmentText:execution.assignments.map(x=>[x.role,x.specializations.join('+'),x.model||'provider default',x.skills.join('+')].filter(Boolean).join(':')).join('; '),model:firstModel?safeText(firstModel):'provider default',
+        skills:selectedSkills.skills.map(s=>s.id).join(', ') || 'none',dependencies:execution.parallelPlan?'topological + disjoint path scopes':'sequential unless a proven independent wave is available',
+        policy:policy.policy,profile:verificationDecision([],execution.task?.domains||[]).selectedProfile};
       execution.selectedSkills=selectedSkills.skills.map(s=>s.id);
       if (onEvent) emit('execution.selected',choice);
-      else console.log('Agent Orchestrator · '+Object.values(choice).join(' · '));
+      else console.log('Agent Orchestrator · '+[choice.strategy,choice.source,choice.mode,choice.reason,choice.assignmentText,choice.dependencies,choice.policy,choice.profile].join(' · '));
       await save();
       await baseline();
       await discover();
       if (!state.tasks.length) {
         state.phase = 'planning';
         await save();
-        const plan = state.pendingPlan || await agent(state.parallel?'parallelPlanner':'planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:planningCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
+        const plan = state.pendingPlan || await agent(state.execution.parallelPlan?'parallelPlanner':'planner', { goal: state.goal, context: state.context, domains:['core'], gateCatalog:planningCatalog(), findings:state.supervision?.findings.filter(f=>f.disposition!=='out-of-scope'), baseline:baselineEvidence(), maxTasks: state.config.limits.maxTasks, feedback: state.feedback });
         await assertBranch(state);
         assert(await clean(state.worktree), 'Read-only planner changed the worktree.');
         if (plan.status === 'blocked') throw new Blocked(plan.question);

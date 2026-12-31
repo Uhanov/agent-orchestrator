@@ -271,6 +271,16 @@ Read trusted manifests, local help/version flags, configuration and already avai
 
 **Current adapter boundaries.** In this repository `providers.mjs` inspects Codex flag placement. `roles.mjs` starts ephemeral structured jobs. `exec` help or a saved session ID proves neither attachment to an active editor conversation nor control of internal tools. `analytics.mjs` reads available local rollouts. It cannot stop the host. The trusted JSON CLI contract exchanges a request and response with declared sandbox, structured output and usage capabilities. Its declarations do not establish native sessions, independent review or streaming. Doctor separates configuration and workspace evidence. No current adapter guarantees live token enforcement, native delegation, provider-wide cancellation or MCP access.
 
+### Orchestration on Demand
+
+Passive observation reports the existing chat as Native. It cannot attach assignments or manage its subagents. A normal managed run is clearly labeled Managed and uses a separate provider CLI invocation. Native + Managed is reserved for a future confirmed host interface. Discovery never starts a fallback by itself.
+
+Managed routing uses normalized owner requirements and local project evidence. Direct is available when one coding call and focused evidence cover a bounded change, including connected multi-file changes with relevant targeted tests. Standard uses a developer and reviewer when the supplied scope needs independent evidence. Full adds planning or supervision for explicit owner requests, confirmed high-risk areas, unclear scope or a safe configured parallel plan. Length and complexity alone do not add roles. Mandatory checks and owner limits still apply.
+
+Role assignments are labels carried by the existing Developer contract. A single call can cover several specialties such as Frontend Engineer and UI/UX Designer. The core provider roles, per-role model settings and Skills loader remain authoritative. The display records actual role models and selected Skills. It does not claim per-specialty model routing when configuration only selects by core role.
+
+Configured parallel workers start only for a valid dependency graph with disjoint declared paths, remaining calls and token reservation. Conflicts and dependencies serialize. Each worker receives scoped context and the relevant Skills. Worker results and checks remain behind existing patch, checkpoint and integration checks. A failed worker preserves its checkpoint and results for inspection. Tool use, test running, cancellation, resumption and nested usage are reported only when observed.
+
 ### Resource Guardian and context
 
 Guardian runs automatically in `observe`, `doctor`, `stats` and managed execution. No new setup, model or subscription probe. Use `observe --format jsonl` for live evidence and `stats --format json` for historical detail. Text stats show up to five session summaries. Each passive summary describes the latest observed turn. Linked handoffs retain the enclosing turn separately. Session usage may include many unrelated turns. Never add nested or overlapping meters. Missing values are null in JSON and unknown or omitted in compact text.

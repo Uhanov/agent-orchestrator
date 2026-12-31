@@ -122,13 +122,14 @@ export function contextFiles(config, domains) {
 
 // A passing unrelated command is never sufficient for a one-agent run.
 export function directEvidence(proof,criterion,before,after,checks) {
-  if (!before || !after || before===after) return null;
   let details, checkIds=[];
-  if (proof.gate) {
-    checkIds=checks.filter(c=>c.passed && c.id===proof.gate).map(c=>c.id);
+  if (proof.gate || proof.focused) {
+    checkIds=checks.filter(c=>c.passed && ['unit','command'].includes(c.scope) &&
+      (!proof.gate || c.id===proof.gate)).map(c=>c.id);
     if (!checkIds.length) return null;
-    details='Only the target file changed and its focused check passed.';
+    details='Only declared target files changed and a focused check passed.';
   } else {
+    if (!before || !after || before===after) return null;
     let expected;
     if (proof.replace) {
       const [old,value]=proof.replace;
