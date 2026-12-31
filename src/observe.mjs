@@ -19,6 +19,8 @@ export async function observe(project,{
   cache=process.env.AUTODEV_STATS_DIR||join(homedir(),'.cache','agent-orchestrator'),
   thread=process.env.CODEX_THREAD_ID, emit=console.log, once=false, subscribe=watch, reconcileMs=30000
 }={}) {
+  const {version}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
+  const connected=Date.now();
   const started=performance.now(), initialCPU=process.cpuUsage();
   const root=await realpath(project);
   const counters={sourceReads:0,sourceBytes:0,cacheReads:0,cacheWrites:0,cacheBytesWritten:0,metadataChecks:0};
@@ -27,7 +29,7 @@ export async function observe(project,{
   const local=new Map(), active=new Map(), recent=new Map();
   let directoryDenied=false;
   let dir,watcher,timer,recovery,current,scope=once?'snapshot':'unavailable',closed=false,chain=Promise.resolve();
-  function report(status,record=null,begin=started,cpu=initialCPU,storage=null,clock=false) {
+  function report(status,record=null,begin=started,cpu=initialCPU,storage=null,clock=false,completions=[]) {
     const used=process.cpuUsage(cpu);
     const value=states.get(current)?.value;
     const signals=[];
@@ -55,7 +57,7 @@ export async function observe(project,{
     const key=JSON.stringify([guardian.turn,guardian.reason]);
     guardian.notify=!!guardian.reason && notices.get(record?.session)!==key;
     if(record) notices.set(record.session,key);
-    emit({strategy:'Native',management:'unavailable for the existing chat',guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
+    emit({version,completions,observerMs:performance.now()-started,strategy:'Native',management:'unavailable for the existing chat',guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
       sessionUsage:record?{input:record.input,cached:record.cached,uncached:record.uncached,output:record.output,total:record.total}:null,
       partial:record?.partial??true,storage,overhead:{agentCalls:0,promptBytes:0,checks:0,worktrees:0,
         cpuMs:(used.user+used.system)/1000,elapsedMs:performance.now()-begin,rssBytes:process.memoryUsage.rss(),
@@ -68,7 +70,7 @@ export async function observe(project,{
     const info=await lstat(file);
     if(!info.isFile() || !info.size || !inside(dir,await realpath(file))) return false;
     const key=createHash('sha256').update(JSON.stringify([root,file])).digest('hex');
-    const target=join(cache,'observe-v3',key+'.json');
+    const target=join(cache,'observe-v4',key+'.json');
     let prev=states.get(file);
     if(!prev) {
       counters.cacheReads++;
@@ -89,26 +91,34 @@ export async function observe(project,{
     }
     const entry={ino:info.ino,size:info.size,mtimeMs:info.mtimeMs,value};
     states.set(file,entry);
+    const completed=value.turns||[];
+    const prior=prev?.value.turns?.at(-1);
+    const index=prior?completed.findLastIndex(t=>t.turn===prior.turn):-1;
+    const fresh=index>=0?completed.slice(index+1):prev && !prior?completed:completed.slice(-1);
+    const completions=once?completed.slice(-1):fresh;
+    if(!once && !prev && !initial && completed.length>1) {
+      completions.unshift(...completed.slice(0,-1).filter(t=>Date.parse(t.end)>=connected));
+    }
     const record=codexHistory.record(value,basename(root));
     if(!record || value.nestedWorkspace) return false;
     if(!once && !watcher) followFile(file,info.ino);
     // Keep the new byte cursor in memory for tool chatter. Only publish
     // and checkpoint a changed observation, never replay the same meter.
-    if(!initial && prev && JSON.stringify(value.signals)===JSON.stringify(prev.value.signals) && JSON.stringify(record)===JSON.stringify(codexHistory.record(prev.value,basename(root)))) return false;
+    if(!completions.length && !initial && prev && JSON.stringify(value.signals)===JSON.stringify(prev.value.signals) && JSON.stringify({...record,turns:null})===JSON.stringify({...codexHistory.record(prev.value,basename(root)),turns:null})) return false;
     current=file;
     if(!once && !watcher && !closed) followDirectory(dirname(file));
     let storage=same?'cached':'memory';
     const cacheRoot=await realpath(cache).catch(()=>resolve(cache));
     if(!same && !inside(root,cacheRoot) && !inside(resolve(home),cacheRoot)) {
       try {
-        await mkdir(join(cache,'observe-v3'),{recursive:true,mode:0o700});
+        await mkdir(join(cache,'observe-v4'),{recursive:true,mode:0o700});
         await atomicJson(target,entry);
         counters.cacheWrites++;
         counters.cacheBytesWritten+=Buffer.byteLength(JSON.stringify(entry,null,2))+1;
         storage='saved';
       } catch { /* No permission changes. Keep the cursor in memory. */ }
     }
-    report(record.total==null?'usage unknown':'observed',record,begin,cpu,storage);
+    report(record.total==null?'usage unknown':'observed',record,begin,cpu,storage,false,completions);
     return true;
   }
   // Some hosts reject recursive subscriptions. Watch rollout directories
@@ -232,7 +242,7 @@ export async function observe(project,{
       }
     }
     const matches=thread?files.filter(f=>f.endsWith(thread+'.jsonl')):[];
-    if(!matches.length) {
+    if(!matches.length || !once) {
       // Resumed conversations may live under an older creation date.
       const modified=new Map();
       for(const f of files) {
@@ -241,10 +251,15 @@ export async function observe(project,{
       }
       files.sort((a,b)=>(modified.get(b)||0)-(modified.get(a)||0));
     }
+    let found=false;
     for(const f of matches.length?[...matches,...files.filter(f=>!matches.includes(f))]:files) {
-      try {if(await update(join(dir,f),true)) return close;} catch {report('source unavailable');}
+      try {if(await update(join(dir,f),true)) {
+        found=true;
+        if(once) return close;
+      }
+      if(found && states.size>=8) break;} catch {report('source unavailable');}
     }
-    report('no matching session');
+    if(!found) report('no matching session');
   } catch {await close();report('source or watch unavailable');}
   return close;
 }

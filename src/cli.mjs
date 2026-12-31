@@ -18,7 +18,7 @@ const usage = `Autodev — bounded local autonomous development
   autodev init [--preset auto|generic]
   autodev setup [--preview|--apply]
   autodev doctor [--format json]
-  autodev observe [--project DIR] [--once] [--format jsonl]
+  autodev observe [--project DIR] [--once] [--format terminal|chat|json|jsonl]
   autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format terminal|chat|json]
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
@@ -50,12 +50,14 @@ async function main() {
   const projects=values.project || [process.cwd()];
   values.project=projects.at(-1);
   if(cmd==='observe' && !values.help) {
-    if(id || projects.length!==1 || (values.format && values.format!=='jsonl'))
-      throw Error('Expected observe [--project DIR] [--once] [--format jsonl]');
+    if(id || projects.length!==1 || (values.format && !['terminal','chat','json','jsonl'].includes(values.format)))
+      throw Error('Expected observe [--project DIR] [--once] [--format terminal|chat|json|jsonl]');
     const {observe}=await import('./observe.mjs');
     const {codexRegistry}=await import('./capabilities.mjs');
+    const {renderCompletion}=await import('./presentation.mjs');
     const close=await observe(values.project,{once:values.once,emit:r=>{
-      if(values.format) console.log(JSON.stringify({...r,discovery:codexRegistry(resolve(values.project),r)}));
+      if(['json','jsonl'].includes(values.format)) console.log(JSON.stringify({...r,discovery:codexRegistry(resolve(values.project),r)}));
+      else if(r.completions.length) for(const t of r.completions) console.log(renderCompletion(r,t,values.format));
       else console.log(r.strategy+' · '+formatGuardian(r.guardian,r.session,r.sessionUsage)+' · '+r.scope+' · '+r.status);
     }});
     if(!values.once) for(const signal of ['SIGINT','SIGTERM']) process.once(signal,close);

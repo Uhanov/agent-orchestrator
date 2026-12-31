@@ -130,3 +130,38 @@ test('Guardian notifies once per repeated check and keeps session and turn meter
   assert.equal(events.at(-1).sessionUsage.total,21);
   assert.doesNotMatch(JSON.stringify(events),/secret/);
 });
+
+const msg=(type,turn_id,task_id)=>line({type:'event_msg',payload:{type,turn_id,task_id}});
+test('automatic terminal receipts survive reconnect and isolate tasks and child costs',async t=>{
+  const {root,init,file,options,events}=await fixture(t);
+  await init(event(10,1)+msg('task_started','a','one')+event(20,2));
+  await observe(root,{...options,once:true});
+  assert.deepEqual(events.at(-1).completions,[]);
+  const close=await observe(root,options);
+  t.after(close);
+  await appendFile(file,event(20,2)+line({type:'event_msg',payload:{type:'collab_agent_spawn_end',new_thread_id:'child'}})+
+    msg('task_complete','a')+msg('task_started','b','one')+event(35,3)+msg('task_complete','b')+
+    msg('task_started','c','two')+event(4,4,false)+event(4,4,false)+msg('turn_aborted','c'));
+  for(let i=0;i<60&&!events.at(-1).completions.length;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  const rows=events.at(-1).completions;
+  assert.deepEqual(rows.map(r=>r.total),[10,15,5]);
+  assert.equal(rows[0].children,1);
+  assert.equal(rows[0].childTokens,null);
+  assert.equal(rows[2].status,'cancelled');
+  const {linkedTasks}=await import('../src/analytics.mjs');
+  assert.deepEqual(linkedTasks(rows).map(t=>t.total),[25,5]);
+  await close();
+  await observe(root,{...options,once:true});
+  assert.equal(events.at(-1).completions[0].turn,'c');
+  assert.equal(events.at(-1).overhead.sourceBytes,0);
+});
+test('late cumulative baseline, reset and missing usage stay unknown',async t=>{
+  const {root,init,options,events}=await fixture(t);
+  for(const data of [event(10,1),'',event(30,2)+event(10,3)]) {
+    await init(msg('task_started','x')+data+msg('task_complete','x'));
+    await observe(root,{...options,once:true});
+    const [r]=events.at(-1).completions;
+    assert.equal(r.total,null);
+    assert.ok(r.unknown.tokens);
+  }
+});

@@ -56,6 +56,12 @@ Read-only replay of current Goal Breaker run-state receipts found 15 records, al
 
 See the [real pilot protocol](native-first-pilot.md). It covers simple, complex indivisible, independent parallel and high-risk task classes, matching initial state, permissions, model/effort, criteria, checks and full lifecycle cost. It records preparation and Orchestrator overhead separately. Real pilots and any budget remain pending explicit approval. Stage 5 does not implement a dashboard, VS Code extension or MCP integration.
 
+### Task telemetry and automatic completion reports
+
+Local implementation reuses the Codex reader, Guardian, observer cursor and presentation layer. A read-only replay of Goal Breaker 6.4 (10dc9e7) located the final answer at 15:41:07.629 UTC, final meter at .631 and completion at .689. The old observer cache ended at the first in-turn meter. The precise reason updates stopped is unknown. The reader previously retained only the latest Guardian and selected managed handoff references. It now persists completed turns and recovers missed receipts. The measured turn consumed 6,321,097 tokens including 6,159,298 cached input. No confirmed broader task ID, user acceptance or savings estimate is available.
+
+Cold replay of the 1.57 GB history took 2.27 s and wrote 1,994,393 cache bytes. Cached retrieval took 22 ms with zero writes. These are local process samples. Direct chat delivery after final telemetry remains unconfirmed. Project integration awaits owner agreement.
+
 ### Nested turn accounting
 
 The December 30 parent turn contained 135 cumulative snapshots, including two unchanged totals and no decreases. The last total before the turn was 1,326,526,996 and the closing total was 1,347,192,826. The difference is **20,665,830**: 20,545,337 input (20,228,693 cached, 316,644 uncached) plus 120,493 output. This is the whole parent turn, including coordination before and after the nested run. It is not the cost of the manual continuation alone.

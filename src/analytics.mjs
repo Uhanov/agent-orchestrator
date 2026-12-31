@@ -93,6 +93,38 @@ function addUsage(a,u,cumulative,key) {
     a.delta=a.delta?Object.fromEntries(Object.keys(next).map(k=>[k,sum([a.delta[k],next[k]])])):next;
   }
 }
+const meter=a=>a.last&&a.delta
+  ?Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])]))
+  :a.last||a.delta;
+function finishTurn(a,p,e) {
+  const t=a.active,g=a.guard;
+  if(!t?.turn || t.turn!==p.turn_id) return;
+  const end=date(e.timestamp),after=meter(a);
+  const reason=t.broken||a.untrusted?'incomplete or reset counters':!t.measured?'no new usage event':
+    !t.base&&!t.incremental?'missing opening counter':null;
+  const difference=k=>reason||!valid(after?.[k])||t.base&&!valid(t.base[k])?null:after[k]-(t.base?.[k]??0);
+  const input=difference('input'),cached=difference('cached'),output=difference('output'),total=difference('total');
+  t.messages=Math.max(t.messages,t.userItems??0);
+  const guardian=passiveSummary(a);
+  const row={session:a.session,turn:t.turn,task:t.task,scope:t.task?'linked turn':'turn',start:t.start,end,
+    durationMs:valid(p.duration_ms)?p.duration_ms:end&&t.start&&end>=t.start?Date.parse(end)-Date.parse(t.start):null,
+    status:({task_complete:'completed',turn_aborted:'cancelled',task_blocked:'blocked',task_failed:'failed'})[p.type],
+    model:single(t.models),effort:single(t.efforts),input,cached,uncached:cached!=null&&cached<=input?input-cached:null,output,total,
+    messages:t.messages||null,followups:t.messages? t.messages-1:null,tools:guardian.tools,errors:guardian.errors,
+    repetitions:guardian.repetitions,children:guardian.children,used:t.skills,checks:g.checks??null,retries:t.retries??null,
+    calls:null,accepted:null,verified:null,childTokens:null,selected:null,roles:null,reused:null,
+    guardian:{mode:'Passive',warnings:g.warnings??0,interventions:0,prevented:0},
+    coverage:reason?'partial':cached==null?'partial':'metered',method:reason?'unknown':t.base?'counter difference':'identified increments',
+    unknown:{tokens:reason,task:t.task?null:'no task identifier',nullFields:'not reported by provider',childTokens:'independent coverage unconfirmed'}};
+  (a.turns??=[]).push(row);
+}
+export function linkedTasks(turns) {
+  return Object.values(Object.groupBy(turns.filter(t=>t.task),t=>JSON.stringify([t.project,t.session,t.task]))).map(list=>{
+    const last=list.at(-1);
+    return {project:last.project,task:last.task,session:last.session,turns:list.map(t=>t.turn),status:last.status,scope:'observed task turns',
+      ...Object.fromEntries(['input','cached','uncached','output','total','durationMs'].map(k=>[k,sum(list.map(t=>t[k]))]))};
+  });
+}
 function consume(a,e,root) {
   const p=e.payload||{};
   if (e.type==='session_meta') {
@@ -104,6 +136,19 @@ function consume(a,e,root) {
     a.start=date(p.timestamp||e.timestamp);
   }
   if((e.type==='response_item' && p.call_id) || (e.type==='event_msg' && (p.call_id || ['patch_apply_end','collab_agent_spawn_end'].includes(p.type)))) telemetry(a,e);
+  const current=a.active;
+  if(current && (!p.turn_id||p.turn_id===current.turn)) {
+    if(e.type==='response_item' && p.type==='message' && p.role==='user') current.userItems=(current.userItems??0)+1;
+    if(e.type==='turn_context') {
+      current.models=unique([...current.models,id(p.model)]);
+      current.efforts=unique([...current.efforts,id(p.effort)]);
+    }
+    if(e.type==='skill.used'&&id(e.id)) current.skills=unique([...(current.skills||[]),e.id]);
+    if(e.type==='event_msg'&&p.type==='retry_scheduled'&&id(p.event_id)&&!a.seen['retry:'+p.event_id]) {
+      a.seen['retry:'+p.event_id]=true;
+      current.retries=(current.retries??0)+1;
+    }
+  }
   if(e.type==='event_msg' && ['exec_command_end','mcp_tool_call_end','collab_agent_spawn_end','plan_update'].includes(p.type))
     a.signals=unique([...(a.signals||[]),p.type]);
   if(e.type==='turn_context') {
@@ -111,16 +156,35 @@ function consume(a,e,root) {
     a.efforts=unique([...a.efforts,id(p.effort)]);
   }
   if(e.type==='skill.used' && id(e.id)) a.skills=unique([...(a.skills||[]),e.id]);
-  if(e.type!=='event_msg' || !['token_count','task_started','task_complete','turn_aborted','user_message'].includes(p.type)) return;
+  if(e.type!=='event_msg' || !['token_count','task_started','task_complete','task_blocked','task_failed','turn_aborted','user_message'].includes(p.type)) return;
   const key=hash(JSON.stringify([p.type,e.ordinal??e.id??e.timestamp??a.offset,p.info?.last_token_usage,p.turn_id,p.client_id]));
   if(p.type==='token_count') {
     const info=p.info;
+    const prior=meter(a),invalid=a.invalid;
+    if(info?.total_token_usage && (e.id!=null||e.ordinal!=null||p.event_id!=null)) {
+      const identity=hash('total:'+(e.id??p.event_id??e.ordinal));
+      const signature=hash(JSON.stringify(info.total_token_usage));
+      if(a.seen[identity]===signature) return;
+      if(a.seen[identity]&&current) current.broken=true;
+      a.seen[identity]=signature;
+    }
+    a.invalid=false;
     if(info?.total_token_usage || info?.last_token_usage) a.awaiting=false;
     if(info?.total_token_usage) addUsage(a,info.total_token_usage,true,key);
     else if(info?.last_token_usage) {
       const identity=e.id??p.event_id??e.ordinal;
       addUsage(a,info.last_token_usage,false,identity==null?null:hash('increment:'+identity));
     }
+    if(current) {
+      if(a.invalid||p.turn_id&&current.turn!==p.turn_id) current.broken=true;
+      if(meter(a)?.total>(prior?.total??0)) {
+        current.measured=true;
+        if(!prior && !info?.total_token_usage) current.incremental=true;
+      }
+    }
+    if(a.invalid) a.untrusted=true;
+    if(info?.total_token_usage && (!a.invalid||a.last!==prior)) a.untrusted=false;
+    a.invalid=invalid||a.invalid;
     const g=a.guard;
     if(g && !g.finished && a.active?.before) {
       const raw=a.invalid || a.delta || a.awaiting?null:a.last.total-a.active.before.total;
@@ -136,16 +200,16 @@ function consume(a,e,root) {
       if(g.cached>g.input) g.cached=null;
     }
   }
-  if(!['task_started','user_message','task_complete','turn_aborted'].includes(p.type)) return;
+  if(!['task_started','user_message','task_complete','task_blocked','task_failed','turn_aborted'].includes(p.type)) return;
   const eventKey=p.turn_id && p.type!=='user_message'?hash(p.type+p.turn_id):key;
   if(a.seen[eventKey]) return;
   a.seen[eventKey]=true;
-  if(p.type==='user_message') a.messages++;
+  if(p.type==='user_message') {a.messages++;if(current) current.messages++;}
   else if(p.type==='task_started') {
     a.guard={start:date(e.timestamp)?Date.parse(e.timestamp):null,turn:id(p.turn_id)};
     a.started++;
     a.awaiting=true;
-    a.active={turn:id(p.turn_id),before:a.delta?null:a.last,start:date(e.timestamp)};
+    a.active={task:id(p.task_id),models:[],efforts:[],messages:0,skills:null,base:meter(a),broken:!!current,turn:id(p.turn_id),before:a.delta?null:a.last,start:date(e.timestamp)};
   }
   else {
     // A reference identifies a possible handoff, never approval. Only keep
@@ -165,6 +229,8 @@ function consume(a,e,root) {
       const ref=a.references?.at(-1);
       if(ref?.turn===a.active.turn) ref.guardian=passiveSummary(a);
     }
+    finishTurn(a,p,e);
+    if(a.active?.turn && p.turn_id!==a.active.turn) {a.active.broken=true;return;}
     delete a.active;
     a.ended++;
     if(valid(p.duration_ms)) a.duration+=p.duration_ms;
@@ -211,13 +277,13 @@ export const codexHistory={
           a.offset+=length+1;
           const prefix=parts[0]?.subarray(0,320).toString()||'';
           if(length<=4*1024*1024 && (prefix.length<100 || /"type"\s*:\s*"(?:session_meta|turn_context|event_msg|skill.used)"/.test(prefix) ||
-            (prefix.includes('response_item') && /(?:custom_tool|function)_call/.test(prefix)))) {
+            (prefix.includes('response_item') && /(?:custom_tool|function)_call|"role":\s*"user"/.test(prefix)))) {
             try {
               const event=JSON.parse((parts.length===1?parts[0]:Buffer.concat(parts)).toString());
               if(event.type==='session_meta' && typeof event.payload?.cwd==='string')
                 event.payload.cwd=await realpath(event.payload.cwd).catch(()=>event.payload.cwd);
               consume(a,event,root);
-            } catch {a.invalid=true;}
+            } catch {a.invalid=true;if(a.active) a.active.broken=true;}
             if(a.skip) break scan;
           } else if(length>4*1024*1024 && /"type":"(?:session_meta|token_count)"/.test(prefix)) a.invalid=true;
           start=end+1;
@@ -245,7 +311,7 @@ export const codexHistory={
     const usage=a.invalid||a.awaiting?null:a.last&&a.delta?
       Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])])):a.last||a.delta;
     const guardian=passiveSummary(a);
-    return tokens({...empty(),project,source:'codex',guardian,references:a.references,session:a.session,task:null,mode:'Codex',strategy:'Native',parallelism:guardian.children?'subagents-observed':'unknown',kind:null,domains:null,start:a.start,
+    return tokens({...empty(),project,source:'codex',turns:a.turns??[],guardian,references:a.references,session:a.session,task:null,mode:'Codex',strategy:'Native',parallelism:guardian.children?'subagents-observed':'unknown',kind:null,domains:null,start:a.start,
       model:single(a.models),effort:single(a.efforts),complexity:null,toolCalls:guardian.tools,promptBytes:0,cpuMs:null,rssBytes:null,stateWrites:null,stateBytesWritten:null,...usage,
       calls:a.started||null,followups:a.messages? a.messages-1:null,
       durationMs:complete&&!a.missingTime?a.duration:null,verificationMs:null,status:null,
@@ -285,7 +351,7 @@ export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),
   adapter=codexHistory}={}) {
   root=await realpath(root);
   const project=id(basename(root))||hash(root).slice(0,12);
-  const path=join(cache,hash(JSON.stringify([6,root,home,adapter.name]))+'.json');
+  const path=join(cache,hash(JSON.stringify([7,root,home,adapter.name]))+'.json');
   let old={};
   try {old=JSON.parse(await readFile(path,'utf8'));} catch {}
   const entries={},records=new Map(),diagnostics={unreadable:0,duplicates:0,processed:0,cached:0};
@@ -500,7 +566,8 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
         identical:base.digest&&candidate.digest?base.digest===candidate.digest:null,evidence:'one controlled pair; not a population estimate'});
   }
   const recommendations=adaptationRecommendations(tasks);
-  return {period:period||'all',comparison:'descriptive',summary:summary(tasks),cohorts,pairs,recommendations,tasks};
+  const turns=[...distinct.values()].flatMap(r=>(r.turns||[]).filter(t=>!period||Date.parse(t.end)>=now-parseInt(period)*86400000).map(t=>({...t,project:r.project})));
+  return {turns,linkedTasks:linkedTasks(turns),period:period||'all',comparison:'descriptive',summary:summary(tasks),cohorts,pairs,recommendations,tasks};
 }
 
 export async function checkoutRecords() {
@@ -530,6 +597,8 @@ export function printStats(result,{format='terminal'}={}) {
       ' · process RSS bytes '+fmt(r.overhead.rssBytes.mean)+' · state writes '+fmt(r.overhead.stateWrites.mean)+' · state bytes '+fmt(r.overhead.stateBytesWritten.mean),
     'evidence '+r.evidence.level+' '+r.evidence.complete+'/'+r.evidence.sample+' complete'
   ].join(' · ').replace(/^/,markdown?'- ':'') );
+  const latest=result.turns?.filter(t=>t.end).sort((a,b)=>a.end.localeCompare(b.end)).at(-1);
+  if(latest) lines.push('Latest turn '+latest.turn+' · '+latest.status+' · tokens '+fmt(latest.total)+' · '+(latest.unknown.tokens||latest.method));
   for(const p of result.pairs) lines.push((markdown?'- ':'')+'Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical+' · '+p.evidence);
   for(const t of result.tasks.filter(t=>t.external))
     lines.push((markdown?'- ':'')+t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · meter coverage '+t.external.coverage+' · lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');

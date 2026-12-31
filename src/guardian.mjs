@@ -109,9 +109,12 @@ export function telemetry(a,e) {
   if(result==null) return;
   const text=typeof result==='string'?result:JSON.stringify(result);
   const failed=p.exit_code!=null?p.exit_code!==0:p.status==='failed'||!!p.error||/Process exited with code [1-9]/.test(text);
+  if(meta?.check) inc(g,"checks");
   if(meta?.edit && !failed) g.recent={};
   action(g,{command:meta?.key??p.command??call,result:text,failed,at,read:meta?.read,
     check:meta?.check && (p.exit_code===0 || /Process exited with code 0/.test(text))});
+  if(g.repeat && g.repeat!==g.lastWarning) inc(g,'warnings');
+  g.lastWarning=g.repeat;
 }
 
 export function passiveSummary(a,now) {

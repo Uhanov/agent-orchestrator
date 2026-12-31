@@ -195,3 +195,13 @@ export function formatGuardian(g,session,usage) {
     g.reason && g.notify!==false?`${g.level} · ${g.reason} → ${g.action}`:null
   ].filter(Boolean).join(' · ');
 }
+
+export function renderCompletion(r,t,format='terminal') {
+  const o=r.overhead,fmt=x=>x??'unknown';
+  return [
+    (format==='chat'?'### ':'')+'Agent Orchestrator '+r.version+' · Native passive · '+t.scope+' '+t.turn+' · '+t.status+' · '+fmt(t.durationMs)+' ms',
+    'Tokens '+fmt(t.total)+' (input '+fmt(t.input)+', cached '+fmt(t.cached)+', uncached '+fmt(t.uncached)+', output '+fmt(t.output)+') · '+(t.unknown.tokens||t.method)+' · '+t.coverage,
+    'Tools '+fmt(t.tools)+' · repeats '+fmt(t.repetitions)+' · Guardian warnings '+t.guardian.warnings+', interventions 0 · Skills '+(t.used?.join(', ')||'unconfirmed')+' · verification/acceptance unknown',
+    'Observer '+Math.round(r.observerMs)+' ms · batch CPU '+o.cpuMs+' ms / wall '+Math.round(o.elapsedMs)+' ms · process RSS '+Math.round(o.rssBytes/1048576)+' MiB / writes '+o.cacheBytesWritten+' B · added AI/prompt/checks/worktrees 0 · effectiveness unproven'
+  ].join(format==='chat'?'  \n':'\n');
+}
