@@ -4,6 +4,8 @@
 
 ## Orchestrator Benchmark Suite
 
+**Realistic Benchmarks & Methodology Validation** adds eight scenarios to the original three, matched two-way comparisons, cold disposable agent environments and an explicit publication gate. Real-world validation of the isolated provider, quality and cost remains pending. Quick covers one small task, Standard covers seven scenarios and Full rotates all six orders across eleven. A measured speedup or token reduction needs equivalent quality. Keep failed attempts, raw anonymous metrics and negative results. No public estimate until a separately approved run.
+
 The [local benchmark runner](benchmark.md) compares ordinary Codex, managed execution and managed execution with Skills. Quick, Standard and Full use isolated snapshots, a public regression and independent acceptance. The framework has been exercised with local fixtures. Real measurements, publication and any change to routing policy remain pending separately approved comparisons. Record unsuccessful attempts and unknown costs alongside successful outcomes.
 
 ## Approved migration · stage 5 — implemented locally; real pilot pending

@@ -10,3 +10,4 @@ assert.equal(stock.a,4);
 if(process.argv[2]==='price') assert.equal(formatPrice(0),'$0.00');
 if(process.argv[2]==='cart') assert.equal(subtotal([{price:12,quantity:3}]),36);
 if(process.argv[2]==='stock') assert.equal(checkout(stock,new Set(),{id:'two',lines:[{sku:'a',quantity:8}]}),false);
+if(process.argv[2]) await (await import('./public.mjs')).regression(process.argv[2]);

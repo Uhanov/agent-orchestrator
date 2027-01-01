@@ -53,7 +53,7 @@ test('runner enforces timeouts', async () => {
 });
 test('complete bounded goal on candidate branch, independent final review, main unchanged', async () => {
   const p = await setup('happy'), base = await git(p.root,'rev-parse','HEAD');
-  const s = await startRun(p,'Fix feature');
+  const s = await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'ready',s.question);
   assert.equal(s.agentCalls,4);
   assert.equal(s.reportedTokens,60);
@@ -67,7 +67,7 @@ test('complete bounded goal on candidate branch, independent final review, main 
 });
 test('task check failure repairs automatically before accepting', async () => {
   const p = await setup('repair');
-  const s = await startRun(p,'Fix feature');
+  const s = await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'ready',s.question); assert.equal(s.agentCalls,5);
   assert.equal(s.incidents[0].kind,'task-check');
   assert.equal(s.incidents[0].resolvedBy,s.expectedHead);
@@ -122,7 +122,7 @@ test('missing usage blocks before continuing', async () => {
   assert.equal(s.status,'blocked'); assert.equal(s.unknownUsageCalls,1);
 });
 test('decision pauses and owner guidance resumes same branch', async () => {
-  const p = await setup('decision'); const s = await startRun(p,'Fix feature');
+  const p = await setup('decision'); const s = await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'blocked'); assert.match(s.question,/Need detail/);
   const resumed = await resumeRun(p,s.id,'approved detail');
   assert.equal(resumed.status,'ready',resumed.question); assert.equal(resumed.id,s.id);
@@ -152,13 +152,13 @@ test('init is non-destructive and refuses to run on dirty target', async () => {
 test('typed receipts are required; invented receipt blocks green checks', async () => {
   const quality = {gates:[{id:'unit-feature',argv:check,scope:'unit',stage:'both',paths:['feature.txt'],cache:true}]};
   const p = await setup('typed',c=>({...c,quality}));
-  const s = await startRun(p,'Fix feature');
+  const s = await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'ready',s.question);
   assert.deepEqual(s.gateHistory.map(h=>h.checks.map(c=>c.id)),[['legacy-task-1','unit-feature'],['legacy-final-1','unit-feature']]);
   assert.equal(s.gateHistory[1].checks[1].reused,undefined);
   assert.notEqual(s.gateHistory[0].checks[1].seq,s.gateHistory[1].checks[1].seq);
   const bad = await setup('fake-evidence',c=>({...c,quality}));
-  const rejected = await startRun(bad,'Fix feature');
+  const rejected = await startRun(bad,'Plan first. Fix feature');
   assert.equal(rejected.status,'blocked');
   assert.equal(rejected.completed.length,0);
   assert.match(rejected.incidents[0].message,/mismatched gate receipt/);
@@ -174,7 +174,7 @@ test('same-tree opt-in cache never skips legacy checks', async () => {
 test('gate modifying the candidate invalidates its evidence before review', async () => {
   const mutate=[process.execPath,'-e',"require('fs').writeFileSync('feature.txt','mutated')"];
   const p=await setup('happy',c=>({...c,quality:{gates:[{id:'mutation',argv:mutate,scope:'unit',stage:'task'}]}}));
-  const s=await startRun(p,'Fix feature');
+  const s=await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'blocked');
   assert.match(s.question,/changed during checks/);
   assert.equal(s.agentCalls,2);
@@ -187,12 +187,12 @@ test('domain context is scoped, deduplicated and absent from planning', async ()
   await writeFile(join(p.root,'docs/ui-copy.md'),'UI_CONTEXT_MARKER');
   await writeFile(join(p.root,'docs/security.md'),'SECURITY_CONTEXT_MARKER');
   await git(p.root,'add','-A'); await git(p.root,'commit','-m','context');
-  const s=await startRun(p,'Fix feature');
+  const s=await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'ready',s.question);
 });
 test('plan missing owner criterion coverage blocks before developer call',async()=>{
   const p=await setup('omit-goal');
-  const s=await startRun(p,{title:'Fix feature',acceptance:['feature equals ok']});
+  const s=await startRun(p,{title:'Plan first. Fix feature',acceptance:['feature equals ok']});
   assert.equal(s.status,'blocked');
   assert.match(s.question,/does not cover/);
   assert.equal(s.agentCalls,1);
@@ -208,7 +208,7 @@ test('a commit hook cannot replace the reviewed tree and still pass',async()=>{
 });
 test('unavailable required verification scope blocks before reviewer',async()=>{
   const p=await setup('typed');
-  const s=await startRun(p,'Fix feature');
+  const s=await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'blocked');
   assert.match(s.question,/Required verification scope unavailable/);
   assert.equal(s.agentCalls,2);
@@ -290,7 +290,7 @@ test('runtime QA baseline fails on original tree, candidate gates rerun and fina
   const scenario=[process.execPath,'-e',"(async()=>{const text=await (await fetch(process.env.AUTODEV_BASE_URL)).text();require('fs').writeFileSync(require('path').join(process.env.AUTODEV_QA_ARTIFACT_DIR,'response.json'),JSON.stringify({text}));if(text!=='ok')process.exit(1)})()"];
   const p=await setup('qa-feature',c=>({...c,qa:{start:server,readyPath:'/health',readyTimeoutSeconds:3,baseline:true},quality:{gates:[{id:'qa-feature',argv:scenario,stage:'both',scope:'integration',runtime:true,artifacts:['response.json']}]}}));
   const events=[];
-  const s=await startRun(p,'Fix both features',{}, {onEvent:e=>events.push(e)});
+  const s=await startRun(p,'Plan first. Fix both features',{}, {onEvent:e=>events.push(e)});
   assert.equal(s.status,'ready',s.question);
   assert.equal(events.filter(e=>e.type==='artifact.created').length,3);
   assert.ok(events.at(-1).state.checks.some(h=>h.checks.some(c=>c.artifacts?.length)));
@@ -302,7 +302,7 @@ test('runtime QA baseline fails on original tree, candidate gates rerun and fina
   assert.equal(JSON.parse(await readFile(before.checks[0].runtime.artifacts[0].path,'utf8')).text,'old');
   assert.equal(JSON.parse(await readFile(final.checks.at(-1).runtime.artifacts[0].path,'utf8')).text,'ok');
   const taskOnly=await setup('qa-feature',c=>({...c,qa:{start:server,readyPath:'/health',readyTimeoutSeconds:3},quality:{gates:[{id:'qa-feature',argv:scenario,stage:'task',scope:'integration',runtime:true,artifacts:['response.json']}]}}));
-  const blocked=await startRun(taskOnly,'Fix feature');
+  const blocked=await startRun(taskOnly,'Plan first. Fix feature');
   assert.equal(blocked.status,'blocked');
   assert.match(blocked.question,/Required verification scope unavailable on final tree/);
   assert.equal(blocked.finalEvidence,undefined);
@@ -361,10 +361,10 @@ test('custom trusted JSON CLI provider uses same acceptance and usage accounting
   const adapter=fileURLToPath(new URL('./fixtures/fake-json-cli.mjs',import.meta.url));
   const provider={kind:'json-cli',command:[process.execPath,adapter],trustedAdapter:true,capabilities:['read-only','workspace-write','structured-output','usage-reporting']};
   const p=await setup('adapter-happy',c=>({...c,provider}));
-  const s=await startRun(p,'Fix feature');
+  const s=await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'ready',s.question);assert.equal(s.agentCalls,4);assert.equal(s.reportedTokens,60);
   const q=await setup('adapter-unknown',c=>({...c,provider}));
-  const blocked=await startRun(q,'Fix feature');
+  const blocked=await startRun(q,'Plan first. Fix feature');
   assert.equal(blocked.status,'blocked');assert.equal(blocked.unknownUsageCalls,1);
   assert.equal(blocked.completed.length,0);
   assert.throws(()=>validateConfig({...DEFAULT_CONFIG,checks:{task:[],final:[check]},provider:{...provider,trustedAdapter:false}}),/trusted adapter/);
@@ -403,13 +403,13 @@ test('resource routing measures calls, escalates repairs and defers optional fin
 });
 test('critical work routes to premium even in economy mode',async()=>{
   const p=await setup('resource-critical',resourceEnabled);
-  const s=await startRun(p,'Fix feature',{mode:'economy'});
+  const s=await startRun(p,'Plan first. Fix feature',{mode:'economy'});
   assert.equal(s.status,'ready',s.question);
   assert.ok(s.resources.calls.filter(c=>c.taskIndex===0).every(c=>c.tier==='premium'));
 });
 test('simple task overspend warns and stops before review or commit; cannot reset on resume',async()=>{
   const p=await setup('resource-docs',c=>({...c,resources:{models:resourceModels,taskTokens:{low:10}}}));
-  const s=await startRun(p,'Fix feature');
+  const s=await startRun(p,'Plan first. Fix feature');
   assert.equal(s.status,'blocked');assert.match(s.question,/Resource stop/);
   assert.equal(s.completed.length,0);
   assert.equal(s.agentCalls,2);
@@ -468,7 +468,7 @@ test('presentation events track accepted state, retries and blocked resume witho
   assert.ok(events.every(e=>e.version===1 && e.runId===s.id));
   const q=await setup('decision');
   const blockedEvents=[];
-  const b=await startRun(q,'Fix feature',{}, {onEvent:e=>blockedEvents.push(e)});
+  const b=await startRun(q,'Plan first. Fix feature',{}, {onEvent:e=>blockedEvents.push(e)});
   assert.equal(b.status,'blocked');
   assert.equal(blockedEvents.at(-1).type,'run.blocked');
   assert.equal(blockedEvents.at(-1).state.status,'Blocked');
@@ -526,7 +526,7 @@ test('CLI JSONL cancellation fails closed and legacy report stays available',asy
 });
 
 test('numbered prose stays a free-text goal and needs only one planning call', async () => {
-  const project = await setup('text-contract');
+  const project = await setup('text-contract',undefined,async root=>writeFile(join(root,'AGENTS.md'),'Mandatory Planner.'));
   const goal = '1. Fix feature.txt\n2. Verify the change\n3. Commit locally';
   const state = await startRun(project, goal);
   assert.equal(state.status, 'ready', state.question);
@@ -600,7 +600,7 @@ test('temporary verification failure retries only the affected command',async()=
 
 test('targeted-only implementation without a matching unit test stops at mandatory evidence',async()=>{
   const p=await setup('typed',c=>({...c,verification:{mode:'targeted'},checks:{task:[],final:[['node','--test']]}}));
-  const state=await startRun(p,'Fix feature');
+  const state=await startRun(p,'Plan first. Fix feature');
   assert.equal(state.status,'blocked');
   assert.match(state.question,/Required verification scope unavailable/);
   assert.equal(await readFile(join(state.worktree,'feature.txt'),'utf8'),'ok');
@@ -733,7 +733,7 @@ test('checkpoint resumes failed review without another implementation or task co
 
 test('checkpoint applies committed gate correction selectively without changing original scope or budget',async()=>{
   const p=await setup('typed');
-  const first=await startRun(p,'Fix feature');
+  const first=await startRun(p,'Plan first. Fix feature');
   assert.match(first.question,/Required verification scope unavailable/);
   const config=structuredClone(first.config);
   const commitConfig=async()=>{
@@ -763,7 +763,7 @@ test('checkpoint collapses a duplicate internal parallel plan only for identical
   await git(p.root,'add','cart.css');
   await git(p.root,'commit','-m','style');
   const events=[];
-  const s=await startRun(p,'Change padding to 16px in cart.css',{},{onEvent:e=>events.push(e)});
+  const s=await startRun(p,'Run in parallel: Change padding to 16px in cart.css',{},{onEvent:e=>events.push(e)});
   assert.equal(s.status,'ready',s.question);
   assert.equal(s.execution.mode,'Direct');
   assert.ok(events.some(e=>e.type==='execution.fallback'));
@@ -823,7 +823,7 @@ test('checkpoint keeps approved review and commands when owner forbids commit',a
 test('checkpoint distinguishes a missing executable from an ambiguous operation',async()=>{
   const p=await setup('happy',c=>({...c,checks:{task:[check,['missing-fixture-executable']],final:[check]}}));
   const events=[];
-  const first=await startRun(p,'Fix feature',{},{onEvent:e=>events.push(e)});
+  const first=await startRun(p,'Plan first. Fix feature',{},{onEvent:e=>events.push(e)});
   assert.equal(first.inFlight,null);
   assert.match(first.question,/ENOENT/);
   assert.equal(first.agentCalls,2);

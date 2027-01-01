@@ -96,7 +96,7 @@ test('missing provider in checkout blocks with zero calls and a recoverable diag
 
 test('existing candidate path and interrupted run edits are preserved',async()=>{
   const p = await project('decision');
-  const state = await startRun(p,'Fix feature');
+  const state = await startRun(p,'Plan first. Fix feature');
   assert.equal(state.status,'blocked');
   const path = join(state.worktree,'local.txt');
   await writeFile(path,'owner');
@@ -109,7 +109,7 @@ test('existing candidate path and interrupted run edits are preserved',async()=>
 
 test('interrupted Git operation and missing candidate stop dispatch without recreation', async () => {
   const p = await project('decision');
-  const state = await startRun(p,'Fix feature');
+  const state = await startRun(p,'Plan first. Fix feature');
   const lock = join(p.root,'.git','index.lock');
   await writeFile(lock,'owner lock');
   await assert.rejects(startRun(p,'Fix feature'),/index.lock/);

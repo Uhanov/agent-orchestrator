@@ -1,12 +1,115 @@
 {
-  "project":"store",
-  "files":["price.mjs","cart.mjs","stock.mjs","checkout.mjs","smoke.mjs"],
-  "check":["node","smoke.mjs"],
-  "skill":"For store changes, trace units and return values through callers. Check boundary inputs and preserve public signatures. For state changes, consider what happens on failure and replay.",
-  "cases":[
-    {"id":"price","task":"Fix store price formatting in price.mjs. formatPrice accepts nonnegative integer cents and must return $ followed by dollars with exactly two decimal places and no grouping.","edit":["price.mjs"]},
-    {"id":"cart","task":"Fix store subtotal in cart.mjs. Sum price in cents times nonnegative integer quantity for every line, including duplicate lines. Empty carts total zero. Do not mutate inputs.","edit":["cart.mjs"]},
-    {"id":"stock","task":"Fix store inventory reservation and checkout in stock.mjs and checkout.mjs. reserve must aggregate duplicate SKUs, require own stock keys and positive integer quantities, reject insufficient stock, and return a boolean. Fail atomically. checkout records only successful order IDs in the Set, returns false on failure and returns true for successful or previously completed IDs without charging stock twice.","edit":["stock.mjs","checkout.mjs"]}
+  "project": "store",
+  "files": [
+    "price.mjs",
+    "cart.mjs",
+    "stock.mjs",
+    "checkout.mjs",
+    "smoke.mjs",
+    "public.mjs",
+    "orders.mjs",
+    "identity.mjs",
+    "api.mjs",
+    "client.mjs",
+    "contract.json",
+    "panel.html",
+    "receipt.mjs",
+    "tax.mjs",
+    "export.mjs",
+    "delivery.mjs",
+    "catalog.mjs",
+    "replay.mjs"
   ],
-  "accept":"accept.mjs"
+  "check": [
+    "node",
+    "smoke.mjs"
+  ],
+  "skill": "For store changes, trace units and return values through callers. Check boundary inputs and preserve public signatures. For state changes, consider what happens on failure and replay.",
+  "cases": [
+    {
+      "id": "price",
+      "task": "Fix store price formatting in price.mjs. formatPrice accepts nonnegative integer cents and must return $ followed by dollars with exactly two decimal places and no grouping.",
+      "edit": [
+        "price.mjs"
+      ]
+    },
+    {
+      "id": "cart",
+      "task": "Fix store subtotal in cart.mjs. Sum price in cents times nonnegative integer quantity for every line, including duplicate lines. Empty carts total zero. Do not mutate inputs.",
+      "edit": [
+        "cart.mjs"
+      ]
+    },
+    {
+      "id": "stock",
+      "task": "Fix store inventory reservation and checkout in stock.mjs and checkout.mjs. reserve must aggregate duplicate SKUs, require own stock keys and positive integer quantities, reject insufficient stock, and return a boolean. Fail atomically. checkout records only successful order IDs in the Set, returns false on failure and returns true for successful or previously completed IDs without charging stock twice.",
+      "edit": [
+        "stock.mjs",
+        "checkout.mjs"
+      ]
+    },
+    {
+      "id": "bug",
+      "task": "Repair invoice reconciliation. Export key(row) for collision-free tenant and id string pairs, even with embedded colons. outstanding must subtract all matching payments, including refunds, in invoice order without mutation.",
+      "edit": [
+        "orders.mjs",
+        "identity.mjs"
+      ]
+    },
+    {
+      "id": "stack",
+      "task": "Implement product search across client, API handler and contract. Keep /products and Product[] response. Declare query.q as \"string\". search(get,text) requests /products?q= with encodeURIComponent(text), returning names or throwing on non-200. list(items,query) filters names by trimmed case-insensitive substring q, preserves order, returns all if omitted, and returns status 400 on non-string q.",
+      "edit": [
+        "api.mjs",
+        "client.mjs",
+        "contract.json"
+      ]
+    },
+    {
+      "id": "panel",
+      "task": "Implement an accessible delivery disclosure in panel.html. Preserve the button and details text. Initially hide details, toggle via click and keyboard, synchronize aria-expanded and close with Escape returning focus. Fit widths 360 and 1280 without horizontal overflow or script errors. Use inline CSS and JS.",
+      "edit": [
+        "panel.html"
+      ]
+    },
+    {
+      "id": "refactor",
+      "task": "Extract tax rules to named export tax(net,region) in tax.mjs. Delegate receipt calculation to it, keeping existing output, rounding and unknown-region behavior.",
+      "edit": [
+        "receipt.mjs",
+        "tax.mjs"
+      ]
+    },
+    {
+      "id": "parallel",
+      "task": "Parallel development of two independent changes. In export.mjs escape CSV fields containing quotes, commas, CR or LF with double quotes and double embedded quotes. In delivery.mjs waive the 500 cent fee for orders of at least 5000 cents. Preserve both APIs.",
+      "edit": [
+        "export.mjs",
+        "delivery.mjs"
+      ]
+    },
+    {
+      "id": "large",
+      "task": "Extend the existing budget policy to accept optional minimumCharge in whole nonnegative safe integer tokens. For known usage floor the discounted charge at that minimum capped at actual tokens. Preserve prior defaults, invalid cache handling, and unknown usage behavior.",
+      "edit": [
+        "lib/tokenUsage.mjs"
+      ]
+    },
+    {
+      "id": "performance",
+      "task": "Optimize catalog lookup to linear work. Read product IDs at most three times per product. Preserve request order, duplicate requests, first matching object identity and null for misses. Do not mutate inputs.",
+      "edit": [
+        "catalog.mjs"
+      ]
+    },
+    {
+      "id": "recovery",
+      "task": "Recover the failed notification deduplication repair. Return first posted event per globally unique event id in input order. Pending notifications must not suppress a later posting. Keep separate payments on one invoice and do not mutate inputs.",
+      "edit": [
+        "replay.mjs"
+      ]
+    }
+  ],
+  "accept": "accept.mjs",
+  "version": 2
 }

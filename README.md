@@ -630,13 +630,13 @@ Run one long-lived CLI observer per canonical checkout and cache directory. A su
 <!-- benchmark:start -->
 ## Orchestrator Benchmark Suite
 
-No confirmed suite measurements yet. Local mock runs exercise the framework only.
+**Not measured yet** · No real suite results have been published.
 <!-- benchmark:end -->
 
 Plan a comparison without contacting a model.
 
 ```sh
-npm run benchmark -- --suite quick --dry-run
+npm run benchmark -- --suite quick --scenario price --modes baseline,orchestrator --dry-run
 ```
 
 [Benchmark guide](docs/benchmark.md) covers the three modes, cost estimates, approval, independent acceptance, custom projects and report generation. Use the same model, effort and limits across arms. Real comparisons require a separate explicit confirmation of the frozen plan.

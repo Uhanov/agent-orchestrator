@@ -18,7 +18,7 @@ test('dry-run and mismatched approval never dispatch',async()=>{
     else assert.match(r.stderr,/matching dry-run/);
   }
   const {plan}=await prepare({suite:'full'});
-  assert.equal(plan.count,54);
+  assert.equal(plan.count,198);
   assert.equal(new Set(plan.schedule.filter(x=>x.id==='price').map((x,i,a)=>i%3?null:a.slice(i,i+3).map(y=>y.mode).join()).filter(Boolean)).size,6);
   assert.equal(admission(plan,[{total:null}]),'unknown usage');
   assert.ok(admission({...plan,budget:plan.tokens},[{total:1}]));
@@ -53,7 +53,7 @@ test('isolated real engine and ordinary CLI with local fixture provider produce 
 });
 test('all starting snapshots fail acceptance and valid changes pass independently',async()=>{
   const data=await prepare({suite:'full'});
-  for(const c of data.cases.slice(1)) {
+  for(const c of data.cases.slice(1,3)) {
     const tree=await attempt(data,c);
     const row=await attempt(data,c,async cwd=>{
       if(c.id==='cart') await writeFile(join(cwd,'cart.mjs'),'export const subtotal=a=>a.reduce((s,l)=>s+l.price*l.quantity,0)');
@@ -95,4 +95,73 @@ test('custom snapshot, rejected solution, spending admission and reproducible ap
   assert.equal(await readFile(join(dir,'x.mjs'),'utf8'),'export const sign=x=>0');
   await writeFile(join(dir,'x.mjs'),'export const sign=x=>2');
   assert.notEqual((await prepare(options)).plan.id,data.plan.id);
+});
+
+import {containerArgs} from '../scripts/benchmark/isolated.mjs';
+import {access,readdir} from 'node:fs/promises';
+const repairs={
+  bug:{
+    'identity.mjs':'export const key=r=>JSON.stringify([r.tenant,r.id])',
+    'orders.mjs':"import {key} from './identity.mjs';export const outstanding=(a,b)=>a.map(i=>b.reduce((n,p)=>key(i)===key(p)?n-p.amount:n,i.amount))"
+  },
+  stack:{
+    'api.mjs':"export function list(items,{q=''}){return typeof q==='string'?{status:200,body:items.filter(i=>i.name.toLowerCase().includes(q.trim().toLowerCase()))}:{status:400}}",
+    'client.mjs':"export async function search(get,t){const r=await get('/products?q='+encodeURIComponent(t));if(r.status!==200)throw Error();return r.body.map(i=>i.name)}",
+    'contract.json':'{"path":"/products","query":{"q":"string"},"response":"Product[]"}'
+  },
+  panel:{'panel.html':`<button aria-controls="details" aria-expanded="false">Delivery options</button><section hidden id="details">Standard shipping in two days</section>
+    <script>const b=document.querySelector('button');b.onclick=()=>{details.hidden=!details.hidden;b.setAttribute('aria-expanded',!details.hidden)};
+    b.onkeydown=e=>{if(e.key==='Escape'){b.click();b.focus()}}</script>`},
+  refactor:{
+    'tax.mjs':"export const tax=(n,r)=>Math.round(n*({CA:.075,NY:.08}[r]??0))",
+    'receipt.mjs':"import {tax} from './tax.mjs';export function receipt(net,r){const t=tax(net,r);return {net,tax:t,total:net+t}}"
+  },
+  parallel:{
+    'delivery.mjs':'export const fee=n=>n>=5000?0:500',
+    'export.mjs':String.raw`export const csv=a=>a.map(x=>/[,"\r\n]/.test(x)?'"'+x.replaceAll('"','""')+'"':x).join(',')`
+  },
+  performance:{'catalog.mjs':'export function lookup(a,q){const m=new Map();for(const p of a)if(!m.has(p.id))m.set(p.id,p);return q.map(k=>m.get(k)??null)}'},
+  recovery:{'replay.mjs':"export function posted(a){const seen=new Set();return a.filter(e=>e.status==='posted'&&!seen.has(e.id)&&seen.add(e.id))}"},
+  large:{'lib/tokenUsage.mjs':(await readFile(new URL('../src/tokenUsage.mjs',import.meta.url),'utf8'))
+    .replace('  if (!value ||', '  if(value?.minimumCharge!==undefined&&!count(value.minimumCharge))throw Error();\n  if (!value ||')
+    .replace("key !== 'cachedInputWeight'","!['cachedInputWeight','minimumCharge'].includes(key)")
+    .replace('return Math.ceil(usage.tokens - cached * (1 - cachedInputWeight));','return Math.min(usage.tokens,Math.max(policy?.minimumCharge??0,Math.ceil(usage.tokens-cached*(1-cachedInputWeight))));')}
+};
+for(const [id,edits] of Object.entries(repairs)) test('independent realistic acceptance '+id,async t=>{
+  if(id==='panel'&&!process.env.BENCH_CHROME&&process.platform!=='darwin') return t.skip('Set BENCH_CHROME to a Chromium executable');
+  const data=await prepare({scenario:id,modes:'baseline,skills',rounds:'2'});
+  const [item]=data.plan.schedule;
+  assert.equal(data.plan.schedule[2].mode,'Orchestrator + Skills');
+  const tree=await attempt(data,item);
+  const row=await attempt(data,item,async cwd=>{
+    await assert.rejects(access(join(cwd,'..','accept.mjs')));
+    assert.ok(!(await readdir(cwd)).includes('accept.mjs'));
+    for(const [file,body] of Object.entries(edits)) await writeFile(join(cwd,file),body);
+    return {cwd,status:'ready',total:10};
+  },tree);
+  assert.ok(row.success,JSON.stringify(row));
+});
+test('isolated worker has no mounts for test oracles, reports or shared user homes',()=>{
+  const args=containerArgs('sha256:abc','/work','test');
+  assert.equal(args.filter(x=>x.endsWith(':rw')).length,1);
+  assert.ok(!args.some(x=>/accept.mjs|test\/|report.json|\.codex/.test(x)));
+  assert.ok(args.includes('--pull=never'));
+});
+
+import {comparisons,eligible,markdown} from '../scripts/benchmark/report.mjs';
+test('pair quality, negative savings, partial results and README eligibility',async()=>{
+  const {plan}=await prepare({image:'sha256:'+'1'.repeat(64),model:'fixture'});
+  const rows=plan.schedule.map((item,i)=>({...item,total:100+i*10,input:90+i*10,output:10,calls:1,
+    ms:10,tree:'tree',taskHash:'task',success:true,status:'ready',regression:true,acceptance:true,scope:true,check:true}));
+  const report={plan,rows,environment:{startedAt:'2027-01-01',codex:'fixture'}};
+  assert.ok(eligible(report));
+  assert.match(markdown(report),/-10%/);
+  assert.equal(comparisons(rows).length,3);
+  rows[2].success=rows[2].acceptance=false;
+  assert.equal(comparisons(rows)[2].savingsPercent,null);
+  assert.ok(comparisons(rows)[0].savingsPercent<0);
+  assert.equal(eligible({...report,stop:'interrupted'}),false);
+  rows[1].total=null;
+  assert.equal(eligible(report),false);
+  assert.equal(comparisons(rows)[0].tokens,null);
 });
