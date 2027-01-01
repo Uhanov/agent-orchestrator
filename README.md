@@ -586,6 +586,28 @@ autodev stats --compare --format chat
 autodev stats --checkout --compare
 ```
 
+### Project dashboard
+
+The existing local analytics reader combines managed run snapshots and available passive observations. Generate a standalone HTML snapshot in a new file, then open it in a browser. It has no server or external assets.
+
+```sh
+autodev stats --period 7d
+autodev stats --from 2027-01-01 --to 2027-01-31 --format json > project-stats.json
+autodev dashboard --period 30d --out project-dashboard.html
+autodev dashboard --out benchmark-dashboard.html --benchmark /path/to/benchmark/report.json
+autodev stats --clear-cache
+```
+
+Dates are inclusive UTC calendar dates. `--period 1d`, `7d`, and `30d` select rolling intervals. Omitting both selects all history. Export uses JSON output. `--out` creates a new file and refuses to overwrite an existing one. Without `--out`, the snapshot is created in a new temporary directory and its path is printed. Dashboard files contain derived project metadata and should be treated as private. Delete an exported file manually when no longer needed. `--clear-cache` removes the current project's derived import cache only. Source run states and provider history remain untouched and are reimported on the next query, so this is not permanent erasure of the underlying records.
+
+Optionally pass `--rates rates.json` to dashboard with owner-supplied USD prices per million tokens, for example `{"currency":"USD","models":{"model-id":{"input":1,"cached":0.1,"output":2}}}`. An estimate is shown only when the model, rate and complete input, cached and output counters are known. It does not reflect subscription charges. Benchmark rows are loaded only from an explicitly supplied report. Do not equate reported usage with savings without a comparable baseline.
+
+![Dashboard with demonstration data](docs/images/dashboard-demo.png)
+
+The screenshot uses synthetic demonstration data. Managed records work through the shared provider interface. The available passive history reader currently supports Codex only. Project-local run state is the source of truth, and a per-project cache accelerates history import. Automatic collection does not invoke models. Unlinked sessions remain observations rather than confirmed separate tasks. User acceptance, failure reasons, prices and per-model role costs can remain unknown. HTML is a snapshot, so generate a new file for updated data.
+
+
+
 Use `node /Users/slava/agent-orchestrator/src/cli.mjs` instead of `autodev` for a local checkout. A project can be a path or sibling directory name. Repeat `--project` to compare projects. Use distinct checkout names. The period selects by the latest linked attempt's start and includes earlier attempts in its cost. Compare splits project, Native/Managed strategy, mode, model, reasoning effort and deterministic task risk. Terminal is the default. Chat Markdown and JSON are also supported. Missing values are JSON null or unknown. Means and medians use known observations only. Cohorts show sample size, incomplete records, token/time coverage and a descriptive evidence level. A single pair is labeled as a controlled observation, not a population estimate. See `summary`, `cohorts`, `tasks`, `pairs`, `recommendations` and `diagnostics` in JSON.
 
 Runs record verification time, Guardian warnings, checks and retry/block counts in existing state. Managed receipts additionally record provider/tool calls, prompt bytes, selected/supplied/confirmed Skills and Orchestrator process CPU, RSS and state-write bytes. Prompt bytes measure the complete managed request, not the marginal prompt overhead against ordinary Codex. Native prompt injection is zero; native CPU and disk overhead remain unknown unless the live observer reports them. Stats reads current snapshots from the Git common directory and ordinary Codex rollouts from `$CODEX_HOME/{sessions,archived_sessions}` (default `~/.codex`). For offline import, point CODEX_HOME **for the stats command only** at a directory containing copies in those subdirectories. Session metadata must identify the checkout. JSONL and, with Node's native Zstandard support, JSONL.zst are supported. Missing history, excluded exec/subagent/fork records or unavailable compression support can limit coverage. Check diagnostics. The internal adapter contract is `name`, `read(file,root,previous,size)` and `record(counters,project)`. Never return conversation content in adapter counters.

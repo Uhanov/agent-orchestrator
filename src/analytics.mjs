@@ -1,7 +1,7 @@
 import {effortFor,adapterCapabilities} from './providers.mjs';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {readdir,readFile,stat,mkdir,realpath,open} from 'node:fs/promises';
+import {readdir,readFile,stat,mkdir,realpath,open,unlink} from 'node:fs/promises';
 import {basename,dirname,join,resolve,sep} from 'node:path';
 import {homedir} from 'node:os';
 import * as zlib from 'node:zlib';
@@ -9,7 +9,7 @@ import {git} from './process.mjs';
 import {atomicJson} from './project.mjs';
 import {usageTotals,codexUsage} from './tokenUsage.mjs';
 import {commandObserver,managedSummary,passiveSummary,telemetry} from './guardian.mjs';
-import {formatGuardian} from './presentation.mjs';
+import {formatGuardian,blockerCategory} from './presentation.mjs';
 import {taskLevel} from './resources.mjs';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -64,6 +64,7 @@ export function runMetrics(s,project) {
     passed:checks?.filter(c=>c.passed&&!c.reused).length??null,failed:checks?.filter(c=>!c.passed).length??null,
     reused:checks?.filter(c=>c.reused).length??null,
     status:['ready','blocked','running','failed'].includes(s.status)?s.status:null,
+    reason:['blocked','failed'].includes(s.status)&&s.question?blockerCategory(s.question):null,
     selected:s.execution?unique((s.execution.selectedSkills||[]).map(id)):null,
     supplied:calls.length?unique(calls.flatMap(c=>c.skillsSupplied?.map(x=>x.id)||[]).map(id)):s.execution?[]:null,
     used:calls.some(c=>c.skillsUsed)?unique(calls.flatMap(c=>c.skillsUsed||[]).map(id)):null,
@@ -348,6 +349,13 @@ export async function historicalRun(file,project) {
   return runMetrics(s,project);
 }
 
+export async function clearAnalyticsCache(root,{home=process.env.CODEX_HOME||join(homedir(),'.codex'),
+  cache=process.env.AUTODEV_STATS_DIR||join(homedir(),'.cache','agent-orchestrator'),adapter=codexHistory}={}) {
+  root=await realpath(root);
+  const path=join(cache,hash(JSON.stringify([7,root,home,adapter.name]))+'.json');
+  try {await unlink(path);return true;} catch(error) {if(error.code==='ENOENT') return false;throw error;}
+}
+
 export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),'.codex'),
   cache=process.env.AUTODEV_STATS_DIR||join(homedir(),'.cache','agent-orchestrator'),
   adapter=codexHistory}={}) {
@@ -468,8 +476,12 @@ function adaptationRecommendations(tasks,minSample=5) {
 
 // Task links and owner judgements are explicit. A project, a title or a
 // successful turn alone never establishes identity or user acceptance.
-export function analyze(records,{labels={},period,compare=false,now=Date.now()}={}) {
+export function analyze(records,{labels={},period,from,to,compare=false,now=Date.now()}={}) {
   if(period && !/^[1-9]\d{0,4}d$/.test(period)) throw Error('Expected --period 30d');
+  if ((from||to) && period) throw Error('Use either --period or --from/--to');
+  for(const d of [from,to].filter(Boolean)) if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d) throw Error('Expected date YYYY-MM-DD');
+  if(from&&to&&from>to) throw Error('Start date must not follow end date');
+  const inRange=value=>{const time=Date.parse(value);return Number.isFinite(time)&&(!period||time>=now-Number(period.slice(0,-1))*86400000)&&(!from||time>=Date.parse(from))&&(!to||time<Date.parse(to)+86400000);};
   const groups=new Map();
   const parents=new Map();
   const distinct=new Map(records.map(r=>[JSON.stringify([r.project,r.source,r.session]),r]));
@@ -502,7 +514,7 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
   for(const list of groups.values()) {
     list.sort((a,b)=>String(a.start).localeCompare(String(b.start)));
     const last=list.at(-1);
-    if(period && (!last.start || Date.parse(last.start)<now-Number(period.slice(0,-1))*86400000)) continue;
+    if((period||from||to) && !inRange(last.start)) continue;
     const t={...last,sessions:list.map(r=>r.session),attempts:list.length,
       attribution:last.task?'linked':'uncertain',partial:list.some(r=>r.partial)};
     for(const k of fields) t[k]=sum(list.map(r=>r[k]));
@@ -568,8 +580,8 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
         identical:base.digest&&candidate.digest?base.digest===candidate.digest:null,evidence:'one controlled pair; not a population estimate'});
   }
   const recommendations=adaptationRecommendations(tasks);
-  const turns=[...distinct.values()].flatMap(r=>(r.turns||[]).filter(t=>!period||Date.parse(t.end)>=now-parseInt(period)*86400000).map(t=>({...t,project:r.project})));
-  return {turns,linkedTasks:linkedTasks(turns),period:period||'all',comparison:'descriptive',summary:summary(tasks),cohorts,pairs,recommendations,tasks};
+  const turns=[...distinct.values()].flatMap(r=>(r.turns||[]).filter(t=>!(period||from||to)||inRange(t.end)).map(t=>({...t,project:r.project})));
+  return {turns,linkedTasks:linkedTasks(turns),period:period||(from||to?[from||'start',to||'present'].join(' to '):'all'),comparison:'descriptive',summary:summary(tasks),cohorts,pairs,recommendations,tasks};
 }
 
 export async function checkoutRecords() {

@@ -2,7 +2,9 @@
 import {adapterCapabilities} from './providers.mjs';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { runMetrics,collect,analyze,printStats,checkoutRecords } from './analytics.mjs';
+import { runMetrics,collect,analyze,printStats,checkoutRecords,clearAnalyticsCache } from './analytics.mjs';
+import { writeFile,readFile,mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename,join,resolve } from 'node:path';
 import { initProject, openProject, listRuns, unlock, readJson, validateConfig, projectRoot, runDir, backlogQueue } from './project.mjs';
 import { WorkspaceError } from './workspace.mjs';
@@ -21,6 +23,8 @@ const usage = `Autodev — bounded local autonomous development
   autodev doctor [--format json]
   autodev observe [--project DIR] [--once|--status] [--format terminal|chat|json|jsonl]
   autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format terminal|chat|json]
+  autodev dashboard [--project DIR] [--period 7d] [--from YYYY-MM-DD --to YYYY-MM-DD] [--benchmark FILE] [--out FILE]
+  autodev stats --clear-cache [--project DIR]
   autodev chat [--supervise]
   autodev supervise [--goal "Outcome"]
   autodev run [--goal "Outcome"]
@@ -44,7 +48,7 @@ function show(s) {
 let output;
 async function main() {
   const { values, positionals } = parseArgs({ options: {
-    status:{type:'boolean'},once:{type:'boolean'},compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'},
+    status:{type:'boolean'},once:{type:'boolean'},compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'}, to:{type:'string'},out:{type:'string'},benchmark:{type:'string'},rates:{type:'string'},'clear-cache':{type:'boolean'},
     format:{type:'string'}, project: { type:'string', multiple:true }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}, apply:{type:'boolean'}, preview:{type:'boolean'}
   }, allowPositionals: true });
   const [cmd, id, ...extra] = positionals;
@@ -76,8 +80,13 @@ async function main() {
   }
   if(values.status) throw Error("--status requires observe");
   if(values.once) throw Error('--once requires observe');
-  if(cmd==='stats' && !values.help) {
+  if(['stats','dashboard'].includes(cmd) && !values.help) {
     if(id || (values.format && !['terminal','chat','json'].includes(values.format))) throw Error('Expected stats [--format terminal|chat|json]');
+    if(values['clear-cache']) {
+      if(cmd!=='stats'||projects.length!==1||values.checkout) throw Error('Use stats --clear-cache for one project');
+      const cleared=await clearAnalyticsCache(await projectRoot(values.project));
+      console.log(cleared?'Analytics cache removed. Source history is unchanged and will be reimported.':'No analytics cache found.');return;
+    }
     const labels=values.labels?await readJson(values.labels).catch(()=>{throw Error('Unreadable stats labels');}):{};
     const input={records:[],diagnostics:{historyFiles:0,unreadable:0,cached:0,processed:0,duplicates:0}};
     if(values.checkout) {
@@ -106,7 +115,16 @@ async function main() {
       }
     }
     const result={...analyze(input.records,{...values,labels}),diagnostics:input.diagnostics};
-    console.log(values.format==='json'?JSON.stringify(result,null,2):printStats(result,{format:values.format||'terminal'}));
+    if(cmd==='dashboard') {
+      if(projects.length!==1||values.checkout) throw Error('Use dashboard for one project');
+      const target=values.out?resolve(values.out):join(await mkdtemp(join(tmpdir(),'autodev-dashboard-')),'dashboard.html');
+      const {renderDashboard}=await import('./dashboard.mjs');
+      const benchmark=values.benchmark?JSON.parse(await readFile(resolve(values.benchmark),'utf8')):null;
+      const rates=values.rates?JSON.parse(await readFile(resolve(values.rates),'utf8')):null;
+      if(rates && (rates.currency!=='USD'||!rates.models||typeof rates.models!=='object'||Array.isArray(rates.models))) throw Error('Expected USD rates by model');
+      await writeFile(target,await renderDashboard(result,benchmark,{rates}),{mode:0o600,flag:'wx'});
+      console.log('Dashboard written to '+target);
+    } else console.log(values.format==='json'?JSON.stringify(result,null,2):printStats(result,{format:values.format||'terminal'}));
     return;
   }
   if(values.format && !(cmd==='doctor' && values.format==='json')) {

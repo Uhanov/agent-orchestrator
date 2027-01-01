@@ -2,6 +2,10 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
+## Project Analytics and Local Dashboard
+
+The local dashboard renders existing analytics snapshots and optional benchmark reports without network access or AI calls. It shows incomplete observations as unknown and supports filtering, detail and UTC date ranges. Owner-provided USD rates permit an estimate for completely metered models. The derived cache can be cleared, while source history is retained and will be reimported. Broader passive provider adapters, permanent history deletion and VS Code Extension remain future work.
+
 ## Provider portability
 
 Managed execution and all benchmark arms now share adapter dispatch, metering and model selection. Local contract tests cover a reference JSON CLI and the built-in Codex path. Passive ingestion remains specific to Codex rollouts. No other vendor wrapper ships yet.

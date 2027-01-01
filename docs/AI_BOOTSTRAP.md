@@ -75,3 +75,5 @@ On a block, show the recorded failure category, retained work, remaining weighte
 Report input and output separately when available. Cached input is a subset of input. The weighted charge is an internal policy. The next response can overshoot the remaining budget. Stop at confirmed acceptance and leave optional polish for a separate owner request.
 
 For a supervised observer use `observe --status --format json` to retrieve the latest stored completion without scanning history. Check health, project, session and turn identity before quoting it. The current reply remains pending until its terminal event. Let the running observer deliver the report. Never start another observer for each task.
+
+When the user asks for project statistics, run `autodev stats --project PROJECT --period 7d --format json` (or `node /path/to/agent-orchestrator/src/cli.mjs` in place of `autodev`). Use the requested period, explain unknowns and distinguish user acceptance from agent completion. For a dashboard, write a new local file with `autodev dashboard --project PROJECT --period 7d --out FILE`. Never infer savings from raw usage.
