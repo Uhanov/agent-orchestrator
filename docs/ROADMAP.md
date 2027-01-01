@@ -2,6 +2,10 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
+## Orchestrator Benchmark Suite
+
+The [local benchmark runner](benchmark.md) compares ordinary Codex, managed execution and managed execution with Skills. Quick, Standard and Full use isolated snapshots, a public regression and independent acceptance. The framework has been exercised with local fixtures. Real measurements, publication and any change to routing policy remain pending separately approved comparisons. Record unsuccessful attempts and unknown costs alongside successful outcomes.
+
 ## Approved migration · stage 5 — implemented locally; real pilot pending
 
 The [target architecture and component map](../README.md#target-architecture) define the boundaries. Stages 1–5 are implemented locally. The real comparative pilot is a separately approved activity, not an automatic next step. Keep Node dependency-free, preserve existing integrations and use current state and analytics contracts. No active run is migrated.

@@ -957,11 +957,12 @@ function session(project, state, onEvent, priorRuns=[]) {
   return { run, save };
 }
 
-export async function startRun(project, explicitGoal, preferences = {}, {supervise = false, onEvent} = {}) {
+export async function startRun(project, explicitGoal, preferences = {}, {supervise = false, onEvent, disableSkills=false} = {}) {
   const release = await acquireLock(project);
   try {
     const location = await inspectWorkspace(project.root, process.env, {locked:true});
     const config = applyPreferences(validateConfig(await readJson(join(project.root, '.autodev', 'config.json'))), preferences);
+    if(disableSkills) config.skills=false;
     const goal = await selectGoal(project, explicitGoal);
     if (browserTaskRequired(goal) && !configuredBrowserCoverage(config).configured) {
       throw new Error('Browser preflight blocked before agent calls: this UI/browser goal needs an owner-approved runtime gate covering desktop and mobile. Run `autodev setup --preview`, review the detected commands, then `autodev setup --apply` and commit .autodev/config.json. If no safe gate is discoverable, configure an owner-approved runtime gate first.');

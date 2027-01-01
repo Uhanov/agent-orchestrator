@@ -626,3 +626,17 @@ The final message must reference exactly one matching run ID. Stats retains the 
 ### Persistent observer health
 
 Run one long-lived CLI observer per canonical checkout and cache directory. A supervisor such as macOS launchd can keep the foreground command alive. The CLI uses the existing PID lock in a separate private cache directory. It checks known sources every 30 seconds even when file notifications appear healthy. Restart resumes saved cursors. Use `observe --status` for the latest stored completion or `observe --status --format json` for PID, last heartbeat, per-session timestamps and byte offsets. Status reads one small file. A missing process is stopped and a heartbeat older than 90 seconds is stale. An idle chat alone is healthy. Batch measurements exclude the small status file and supervisor logs. Keep the cache outside source and Codex history. A hard crash during publication can leave a receipt only in the rollout cache. Use `observe --once` to recover it.
+
+<!-- benchmark:start -->
+## Orchestrator Benchmark Suite
+
+No confirmed suite measurements yet. Local mock runs exercise the framework only.
+<!-- benchmark:end -->
+
+Plan a comparison without contacting a model.
+
+```sh
+npm run benchmark -- --suite quick --dry-run
+```
+
+[Benchmark guide](docs/benchmark.md) covers the three modes, cost estimates, approval, independent acceptance, custom projects and report generation. Use the same model, effort and limits across arms. Real comparisons require a separate explicit confirmation of the frozen plan.

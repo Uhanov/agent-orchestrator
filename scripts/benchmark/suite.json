@@ -1,0 +1,12 @@
+{
+  "project":"store",
+  "files":["price.mjs","cart.mjs","stock.mjs","checkout.mjs","smoke.mjs"],
+  "check":["node","smoke.mjs"],
+  "skill":"For store changes, trace units and return values through callers. Check boundary inputs and preserve public signatures. For state changes, consider what happens on failure and replay.",
+  "cases":[
+    {"id":"price","task":"Fix store price formatting in price.mjs. formatPrice accepts nonnegative integer cents and must return $ followed by dollars with exactly two decimal places and no grouping.","edit":["price.mjs"]},
+    {"id":"cart","task":"Fix store subtotal in cart.mjs. Sum price in cents times nonnegative integer quantity for every line, including duplicate lines. Empty carts total zero. Do not mutate inputs.","edit":["cart.mjs"]},
+    {"id":"stock","task":"Fix store inventory reservation and checkout in stock.mjs and checkout.mjs. reserve must aggregate duplicate SKUs, require own stock keys and positive integer quantities, reject insufficient stock, and return a boolean. Fail atomically. checkout records only successful order IDs in the Set, returns false on failure and returns true for successful or previously completed IDs without charging stock twice.","edit":["stock.mjs","checkout.mjs"]}
+  ],
+  "accept":"accept.mjs"
+}

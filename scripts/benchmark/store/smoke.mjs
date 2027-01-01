@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {formatPrice} from './price.mjs';
+import {subtotal} from './cart.mjs';
+import {checkout} from './checkout.mjs';
+assert.equal(formatPrice(125),'$1.25');
+assert.equal(subtotal([{price:12,quantity:1}]),12);
+const stock={a:5};
+assert.equal(checkout(stock,new Set(),{id:'one',lines:[{sku:'a',quantity:1}]}),true);
+assert.equal(stock.a,4);
+if(process.argv[2]==='price') assert.equal(formatPrice(0),'$0.00');
+if(process.argv[2]==='cart') assert.equal(subtotal([{price:12,quantity:3}]),36);
+if(process.argv[2]==='stock') assert.equal(checkout(stock,new Set(),{id:'two',lines:[{sku:'a',quantity:8}]}),false);
