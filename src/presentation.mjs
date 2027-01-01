@@ -177,6 +177,7 @@ export function formatCapabilities(report) {
   const {scope,cli,capabilities}=report;
   const list=axis=>Object.keys(capabilities).filter(k=>capabilities[k][axis]==='supported').join(', ')||'none confirmed';
   return [
+    report.adapter?`Provider: ${scope.client} · ${scope.surface} · ${report.adapter.evidence}`:
     `Client: ${scope.client??'unknown'} · ${scope.surface} ${scope.observation} · separate Codex CLI ${cli.version??cli.status}`,
     `Observed: ${list('observe')} · chat control: ${list('control')}`,
     ...(report.guardian?[formatGuardian(report.guardian,scope.session,report.usage)]:[]),

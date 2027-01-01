@@ -1,3 +1,4 @@
+import {effortFor,providerModels,providerIdentity} from './providers.mjs';
 import {createHash} from 'node:crypto';
 import { normalizeRequirements } from './contracts.mjs';
 import { classify } from './quality.mjs';
@@ -12,7 +13,7 @@ const valid = x => Number.isSafeInteger(x)&&x>=0;
 const critical = /\b(auth(?:entication|orization)?|oauth|payments?|billing|security|secrets?|permissions?|migrations?|credentials?|encryption|production|release|deploy|data loss|access control)\b/i;
 export const verificationDigest=(config={},rulesKey=null)=>createHash('sha256').update(JSON.stringify([
   config.verification??null,config.quality??null,config.checks??null,config.setup??null,config.limits??null,
-  config.protectedPaths??null,config.codex??null,config.resources??null,config.parallel??null,
+  config.protectedPaths??null,...providerIdentity(config),config.resources??null,config.parallel??null,
   config.supervision??null,config.skills??null,rulesKey??null
 ])).digest('hex');
 
@@ -83,8 +84,7 @@ export function executionHistory(runs=[]) {
        run.agentUsage.some(c=>!c.known)||run.tasks?.length!==1||!['Direct','Standard','Full'].includes(run.execution?.mode)) continue;
     const task=run.tasks[0],developer=run.agentUsage.filter(c=>c.role==='developer');
     const models=[...new Set(developer.map(c=>c.model).filter(validModel))];
-    const command=run.config?.codex?.command||[],at=command.indexOf('--effort');
-    const effort=at>=0?command[at+1]:null;
+    const effort=effortFor(run.config);
     if(!developer.length||models.length!==1||!validModel(effort)) continue;
     const profile=JSON.stringify([task.kind||'fix',taskLevel(task),[...new Set(task.domains||[])].sort(),verificationDigest(run.config,run.rulesKey)]);
     const key=JSON.stringify([profile,models[0],effort,run.execution.mode]);
@@ -102,8 +102,8 @@ function adaptExecution(route,state,history) {
   const profile=JSON.stringify([task.kind||'fix',level,domains,verificationDigest(state.config,state.rulesKey)]);
   let developerModel;
   if(state.config.resources) developerModel=routeForModel(state.config.resources,task,state.goal);
-  else developerModel=state.config.codex?.models?.developer;
-  const command=state.config.codex?.command||[],at=command.indexOf('--effort'),effort=at>=0?command[at+1]:null;
+  else developerModel=providerModels(state.config).developer;
+  const effort=effortFor(state.config);
   if(!validModel(developerModel)||!validModel(effort)) return route;
   const rows=history.filter(x=>x.profile===profile&&x.model===developerModel&&x.effort===effort);
   const direct=rows.find(x=>x.mode==='Direct'),standard=rows.find(x=>x.mode==='Standard');
@@ -149,7 +149,7 @@ export function createResourceState(runs=[], config) {
     for(const call of run.resources.calls.filter(c=>c.role==='developer'&&Number.isInteger(c.taskIndex)&&c.known&&validModel(c.model)&&valid(c.tokens))) {
       const task=run.tasks[call.taskIndex];
       if(!task) continue;
-      const command=run.config?.codex?.command||[],effortIndex=command.indexOf('--effort'),effort=effortIndex>=0?command[effortIndex+1]:null;
+      const effort=effortFor(run.config);
       if(!validModel(effort)) continue;
       const level=call.level||taskLevel(task);
       const profile=JSON.stringify(['developer',task.kind||'fix',level,[...new Set(task.domains||[])].sort(),effort,verificationDigest(run.config,run.rulesKey)]);

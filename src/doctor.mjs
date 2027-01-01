@@ -1,3 +1,4 @@
+import {adapterCapabilities} from './providers.mjs';
 import { readFile, readdir, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { providerCommand, resolveProviderCommand } from './command.mjs'
@@ -127,6 +128,7 @@ async function diagnoseManaged(path, { env = process.env, platform = process.pla
     const resolved = await resolveProviderCommand(selectedProvider.command, root, env, platform)
     provider = {
       name: selectedProvider.name,
+      adapter:adapterCapabilities(config),
       status: resolved ? 'available' : 'unavailable',
       path: resolved,
     }

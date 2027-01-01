@@ -44,7 +44,7 @@ The prompt deliberately asks for only decisions the agent cannot safely infer. B
 
 ## What the agent can do
 
-The coding agent can use its terminal tool to run the setup and orchestration commands, review generated configuration, launch the requested goal directly, and summarize the run. The orchestrator itself still needs an installed, authenticated provider CLI (Codex CLI by default) or a trusted JSON CLI adapter. Merely opening another coding agent does not make that agent available as an orchestrator provider.
+The coding agent can use its terminal tool to run the setup and orchestration commands, review generated configuration, launch the requested goal directly, and summarize the run. For managed work preserve the owner’s installed adapter and login. Follow the [provider setup](../README.md#provider-adapter-contract) and inspect Doctor capabilities before requesting parallel workers or reasoning effort. A trusted JSON CLI adapter needs no Codex installation or configuration. Passive observation currently reads only Codex history. Merely opening another coding agent does not make that agent available as an orchestrator provider.
 
 Let the orchestrator choose the project-local candidate directory. If access fails, relay the specific diagnostic and inspect the saved run before retrying. Preserve existing worktrees and owner edits. Keep the requested sandbox unchanged. The orchestrator creates a local candidate branch and worktree. It does not merge or push the candidate. Inspect its final diff and report, then integrate the branch deliberately.
 

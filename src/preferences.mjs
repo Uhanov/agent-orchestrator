@@ -1,3 +1,4 @@
+import {setModel,providerModels,adapterCapabilities} from './providers.mjs';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { atomicJson, readJson, validateConfig, selectGoal } from './project.mjs';
@@ -18,8 +19,7 @@ export function applyPreferences(config, preferences = {}) {
   for (const [k,v] of Object.entries(profiles[mode])) c.limits[k] = Math.min(c.limits[k],v);
   for (const [role,model] of Object.entries(preferences.models || {})) {
     if (!ROLE_NAMES.includes(role) || typeof model !== 'string' || model.length > 160 || /[\r\n\0]/.test(model)) throw new Error('Invalid model override');
-    if (!model.trim()) delete c.codex.models[role];
-    else c.codex.models[role] = model.trim();
+    setModel(c,role,model.trim());
   }
   if (preferences.tokenCap != null) {
     if (!Number.isSafeInteger(preferences.tokenCap) || preferences.tokenCap<1) throw new Error('Invalid token cap');
@@ -39,7 +39,7 @@ export async function interactiveRequest(project, config, ask, print = console.l
   } else {
     const keep = Object.keys(saved.models || {}).length && /^y(es)?$/i.test((await ask('Reuse previously selected models? [y/N] ')).trim());
     for (const role of ROLE_NAMES) {
-      const prior = saved.models?.[role] ?? config.codex.models[role] ?? '';
+      const prior = saved.models?.[role] ?? providerModels(config)[role] ?? '';
       preferences.models[role] = keep ? prior : ((await ask(`${role} model ID [${prior || 'Provider default'}] (enter: keep, "-": CLI default): `)).trim() || prior);
       if (preferences.models[role] === '-') preferences.models[role] = '';
     }
@@ -50,7 +50,7 @@ export async function interactiveRequest(project, config, ask, print = console.l
   const capRaw = (await ask(`Maximum reported tokens, 1-${config.limits.maxReportedTokens} (enter: mode default): `)).trim();
   if (capRaw) preferences.tokenCap = Number(capRaw);
   const effective = applyPreferences(config,preferences);
-  print(JSON.stringify({goal,models:effective.codex.models,mode:m,resources:effective.resources,limits:effective.limits,provider:effective.provider?.kind || 'codex',parallel:effective.parallel,autonomy:(supervise ? 'supervised discovery and bounded replanning; ' : '')+'local candidate branch; never push/merge/deploy'},null,2));
+  print(JSON.stringify({goal,models:providerModels(effective),mode:m,resources:effective.resources,limits:effective.limits,provider:adapterCapabilities(effective).name,parallel:effective.parallel,autonomy:(supervise ? 'supervised discovery and bounded replanning; ' : '')+'local candidate branch; never push/merge/deploy'},null,2));
   if (!/^y(es)?$/i.test((await ask('Start autonomous run? This may consume provider usage. [y/N] ')).trim())) return null;
   await atomicJson(path,preferences);
   return {goal,preferences};

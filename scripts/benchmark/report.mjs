@@ -33,7 +33,7 @@ export function comparisons(rows) {
   return pairs;
 }
 export function eligible({plan:p,rows,stop,environment:e}) {
-  if(stop||!e?.codex||!e.startedAt||!p.image||!p.commit||p.custom||p.arms.length<2||rows.length!==p.count||!rows.length) return false;
+  if(stop||!(e?.agentVersion||e?.codex)||!e.startedAt||!p.image||!p.commit||p.custom||p.arms.length<2||rows.length!==p.count||!rows.length) return false;
   return rows.every((r,i)=>{
     const step=p.schedule[i];
     return step&&['mode','id','round'].every(k=>step[k]===r[k])&&r.tree&&r.taskHash&&
@@ -47,7 +47,7 @@ export function eligible({plan:p,rows,stop,environment:e}) {
 export function markdown(report) {
   const {plan:p,rows,stop,environment:e}=report;
   const lines=['## Orchestrator Benchmark Suite','',
-    [e?.startedAt?.slice(0,10),p.suite,p.model,p.effort,rows.length+'/'+p.count+' attempts',stop||'complete'].filter(Boolean).join(' · '),'',
+    [e?.startedAt?.slice(0,10),p.suite,p.provider,p.model,p.effort,rows.length+'/'+p.count+' attempts',stop||'complete'].filter(Boolean).join(' · '),'',
     '| Mode | Success | Median tokens | Median ms | API estimate | Cost/success | Interventions |',
     '|---|---:|---:|---:|---:|---:|---:|'];
   const arms=summarize(rows).filter(x=>x.n);

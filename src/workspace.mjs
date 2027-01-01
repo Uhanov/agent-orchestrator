@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { git } from './process.mjs';
 import { roleContract } from './contracts.mjs';
 import { providerCommand, resolveProviderCommand } from './command.mjs';
-import { inspectCodexCLI } from './providers.mjs';
+import { inspectProvider } from './providers.mjs';
 
 export class WorkspaceError extends Error {
   constructor(reason, action, cause) {
@@ -229,11 +229,9 @@ export async function checkProvider(cwd, config) {
   if (!await resolveProviderCommand(provider.command,cwd)) {
     throw new WorkspaceError(provider.name+' executable unavailable in candidate', 'Check PATH or configure an accessible absolute executable.');
   }
-  if (!config.provider || config.provider.kind==='codex') {
-    try { await inspectCodexCLI(config.codex.command,cwd); }
-    catch (error) {
-      throw new WorkspaceError('Codex CLI argument compatibility failed',
-        'Check the installed codex --help and codex exec --help before retrying.',error);
-    }
+  try { await inspectProvider(config,cwd); }
+  catch (error) {
+    throw new WorkspaceError(provider.name+' argument compatibility failed',
+      'Check the configured provider CLI and supported arguments.',error);
   }
 }

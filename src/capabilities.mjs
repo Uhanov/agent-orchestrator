@@ -65,6 +65,15 @@ export function codexRegistry(root,snapshot,cli,managed=null) {
 
 export async function discoverCapabilities(diagnosis,env=process.env) {
   const root=diagnosis.root;
+  if(diagnosis.provider?.adapter?.kind==='json-cli') {
+    const adapter=diagnosis.provider.adapter;
+    const available=diagnosis.validation?.passed&&diagnosis.workspace.status==='accessible'&&diagnosis.provider.status==='available';
+    const result=registry({surface:'managed-dispatch',client:adapter.name},Object.fromEntries(
+      Object.entries({roles:true,planning:true,tests:true,budget:true,tokens:adapter.usage,
+        model:adapter.modelSelection,parallel:adapter.parallel,effort:adapter.effort,isolation:adapter.sandbox.length===2})
+        .map(([key,declared])=>[key,{managed:available&&declared?'supported':'unknown'}])));
+    return {...result,adapter};
+  }
   let snapshot;
   const {observe}=await import('./observe.mjs');
   await observe(root,{once:true,home:env.CODEX_HOME||join(homedir(),'.codex'),thread:env.CODEX_THREAD_ID||'',

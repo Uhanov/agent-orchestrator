@@ -1,7 +1,7 @@
 import { normalizeRequirements } from './contracts.mjs';
 import { affectedTests, focusedGates, discoverImpact, applyImpact, limitsFor, forbidden } from './impact.mjs';
 import { event, safeText } from './presentation.mjs';
-import { modelFor } from './providers.mjs';
+import { modelFor,setModel,effortFor as configuredEffort } from './providers.mjs';
 import { specializeTask } from './roles.mjs';
 import { admission } from './guardian.mjs';
 import { budgetTokens } from './tokenUsage.mjs';
@@ -27,11 +27,6 @@ import { selectVerificationProfile, profileIncludes, parseVerificationConstraint
 import { browserTaskRequired, configuredBrowserCoverage } from './browser.mjs';
 
 import { skillContext } from './skills.mjs';
-
-const configuredEffort=config=>{
-  const command=config?.codex?.command||[],index=command.indexOf('--effort');
-  return index>=0?command[index+1]:null;
-};
 
 class Blocked extends Error {}
 const assert = (condition, message) => { if (!condition) throw new Blocked(message); };
@@ -216,7 +211,8 @@ function session(project, state, onEvent, priorRuns=[]) {
       const levels=['low','medium','high','critical'];
       const minimumLevel=prior.reduce((l,c)=>levels.indexOf(c.level)>levels.indexOf(l)?c.level:l,'low');
       const selected=route(resources,{role,task,domains:params.domains,paths,goal:state.goal,effort:configuredEffort(state.config),verification:verificationDigest(state.config,state.rulesKey),attempt:params.resourceTaskIndex!=null || !state.incidents.some(i=>i.taskIndex===taskIndex && !i.resolvedBy)?1:Math.max(1,state.attempt),minimumLevel});
-      config={...config,codex:{...config.codex,models:{...config.codex.models,[role]:selected.model}}};
+      config=structuredClone(config);
+      setModel(config,role,selected.model);
       prompt=rolePrompt(role,{...params,checks:compactReceipts(params.checks,resources),baseline:compactReceipts(params.baseline,resources)})+resourcePrompt(resources);
       if(role==='reviewer') prompt+='\nReturn advisories separately (at most 20 short optional suggestions). Findings are only mandatory defects or missing evidence; do not hide any mandatory defect in advisories. Pass still requires every mandatory criterion verified and zero findings.';
       telemetry={n,role,taskIndex,...selected,promptChars:prompt.length};

@@ -1,11 +1,8 @@
 import {commandObserver} from './guardian.mjs';
 import { roleContract, normalizeTasks } from './contracts.mjs';
 import { codexUsage } from './tokenUsage.mjs';
-import { join, resolve } from 'node:path';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { execute, passed } from './process.mjs';
 import { DOMAINS, SCOPES } from './quality.mjs';
-import { callJsonCLI, modelFor, inspectCodexCLI, codexArgumentPrefix } from './providers.mjs';
+import { dispatchProvider } from './providers.mjs';
 import { validateGraph } from './scheduler.mjs';
 import { validFinding } from './supervisor.mjs';
 import { ENGINEERING_POLICY, domainPolicy } from './policy.mjs';
@@ -83,34 +80,12 @@ function validateResourceResponse(role,value,resourceReview,goal) {
   if(resourceReview && role==='reviewer' && (!validStrings(value?.advisories) || value.advisories.length>20 || value.advisories.some(a=>a.length>2000))) throw new Error('Invalid reviewer advisories');
   return validateResponse(role,value);
 }
-export async function callCodex({ role, goal, config, cwd, directory, prompt, timeoutMs, ensureGroupExit = false, resourceReview = false }) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const responsePath = join(directory, 'response.json'), schemaPath = join(directory, 'schema.json');
-  await writeFile(schemaPath, JSON.stringify(responseSchema(role,resourceReview)), { mode: 0o600 });
-  const workspace = resolve(cwd);
-  const {sandbox} = roleContract(role);
-  const compatible=await inspectCodexCLI(config.codex.command,workspace);
-  const model = modelFor(config,role);
-  const args = [...codexArgumentPrefix(config.codex.command,compatible,{sandbox,cwd:workspace,model}), '--ephemeral', '--json', '--color', 'never', '-c', 'approval_policy="never"'];
-  if (compatible.flags.sandbox==='exec') args.push('--sandbox',sandbox);
-  if (compatible.flags.cwd==='exec') args.push('--cd',workspace);
-  args.push('--output-schema',schemaPath,'--output-last-message',responsePath);
-  if (model && compatible.flags.model==='exec') args.push('--model', model);
-  args.push('--', '-');
-  const input=`Workspace: ${workspace}\nRole: ${role}. Sandbox: ${sandbox}.\n\n${prompt}`;
-  await writeFile(join(directory, 'invocation.json'), JSON.stringify({ role, cwd: workspace, sandbox, promptSource:'stdin', command: config.codex.command[0] }, null, 2), { mode: 0o600 });
-  const result = await execute(args, { cwd: workspace, input, timeoutMs, log: join(directory, 'events.json'), ensureGroupExit });
-  const commands=commandObserver();
-  const measured = codexUsage(result.stdout,commands.consume);
-  const usage = measured.usage;
-  const details = {commandStats:commands.summary(),timedOut:result.timedOut,skillsUsed:measured.skillsUsed,usageDetails:measured.details,toolCalls:measured.toolCalls};
-  if (!passed(result)) return { ...details, usage, error: result.timedOut ? 'Agent process timed out before completion. Inspect the candidate and private receipt.' : 'Agent process failed or exceeded output limit; inspect local event log.' };
-  try { return { value: validateResourceResponse(role, JSON.parse(await readFile(responsePath, 'utf8')),resourceReview,goal), usage, ...details }; }
-  catch (error) { return { ...details, usage, error: error.message }; }
-}
-
 export function callProvider(options) {
-  if (!options.config.provider || options.config.provider.kind==='codex') return callCodex(options);
-  if(options.config.provider.kind==='json-cli') return callJsonCLI({...options,schema:responseSchema(options.role,options.resourceReview),validate:(role,value)=>validateResourceResponse(role,value,options.resourceReview,options.goal)});
-  throw new Error('Unsupported coding provider');
+  const {role,resourceReview,goal,direct}=options;
+  return dispatchProvider({...options,commands:commandObserver(),schema:direct?null:responseSchema(role,resourceReview),
+    validate:direct?(_,value)=>{
+      if(value?.status!=='completed') throw Error('Direct agent did not complete');
+      return value;
+    }:(role,value)=>validateResourceResponse(role,value,resourceReview,goal)});
 }
+export const callCodex=callProvider;

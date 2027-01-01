@@ -1,3 +1,4 @@
+import {effortFor,adapterCapabilities} from './providers.mjs';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {readdir,readFile,stat,mkdir,realpath,open} from 'node:fs/promises';
@@ -14,6 +15,7 @@ import {taskLevel} from './resources.mjs';
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const valid=x=>Number.isSafeInteger(x)&&x>=0;
 const id=x=>typeof x==='string' && /^[a-zA-Z0-9._-]{1,100}$/.test(x) && !/^(sk-|ghp_|github_pat_|AKIA|bearer)/i.test(x)?x:null;
+const modelId=value=>typeof value==='string'&&value.length<=160&&value.split(/[/:]/).every(id)?value:null;
 const unique=a=>[...new Set(a.filter(Boolean))];
 const sum=a=>a.length && a.every(valid)?a.reduce((x,y)=>x+y,0):null;
 const fields=['input','cached','output','total','durationMs','verificationMs','calls','toolCalls','promptBytes','cpuMs','rssBytes','stateWrites','stateBytesWritten','warnings','errors','followups','retries','blocks','recoveries','passed','failed','reused'];
@@ -36,13 +38,12 @@ export function runMetrics(s,project) {
   const levels=['low','medium','high','critical'];
   const task=s.execution?.task ?? (s.tasks?.length===1?s.tasks[0]:null);
   const risks=(s.tasks?.length?s.tasks:[task].filter(Boolean)).map(t=>taskLevel(t));
-  const command=s.config?.codex?.command || [];
-  const effort=command.includes('--effort')?id(command[command.indexOf('--effort')+1]):null;
+  const effort=id(effortFor(s.config));
   const guardian=managedSummary(s);
   const promptBytes=calls.length&&calls.every(c=>valid(c.promptBytes))?sum(calls.map(c=>c.promptBytes)):s.agentCalls===0?0:null;
   const strategy=s.execution?.source==='native'?'Native':s.execution?.mode?'Managed '+s.execution.mode:null;
   const parallelWaves=s.parallel?.waves?.filter(w=>w.status==='integrated'&&w.workers?.length>1).length??null;
-  return tokens({...empty(),project,guardian,source:'orchestrator',session:id(s.id),task:s.goal?.id?hash(s.goal.id):null,
+  return tokens({...empty(),project,guardian,provider:s.config?adapterCapabilities(s.config).name:null,source:'orchestrator',session:id(s.id),task:s.goal?.id?hash(s.goal.id):null,
     mode:['Direct','Standard','Full'].includes(s.execution?.mode)?s.execution.mode:null,
     strategy,parallelism:parallelWaves==null?(s.parallel?'configured-unused':'sequential'):parallelWaves?'parallel':'sequential',
     routeReason:s.execution?.reason??null,adaptation:s.execution?.adaptation??null,
@@ -50,7 +51,7 @@ export function runMetrics(s,project) {
     roles:s.execution?unique(calls.map(c=>id(c.role))):null,
     kind:task?.kind??null,domains:task?.domains?unique(task.domains.map(id)):null,
     complexity:levels.findLast(l=>risks.includes(l))??null,start,
-    model:single([...new Set(calls.map(c=>id(c.model??s.resources?.calls?.find(x=>x.n===c.n)?.model)))]),effort:single([...new Set(calls.map(c=>id(c.effort)??effort))]),
+    model:single([...new Set(calls.map(c=>modelId(c.model??s.resources?.calls?.find(x=>x.n===c.n)?.model)))]),effort:single([...new Set(calls.map(c=>id(c.effort)??effort))]),
     receipts,knownTokens:sum(receipts.map(c=>c.total).filter(valid))??(known?s.reportedTokens:null),
     ...(complete?usageTotals(calls):{}),total:known?s.reportedTokens:null,
     calls:s.agentUsage?.length===s.agentCalls?calls.length:s.agentCalls??null,followups:recoveries,recoveries,blocks:s.blockCount??(s.status==='blocked' && s.recoveries==null?1:null),retries:s.retryCount??null,
@@ -312,7 +313,7 @@ export const codexHistory={
     const usage=a.invalid||a.awaiting?null:a.last&&a.delta?
       Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])])):a.last||a.delta;
     const guardian=passiveSummary(a);
-    return tokens({...empty(),project,source:'codex',turns:a.turns??[],guardian,references:a.references,session:a.session,task:null,mode:'Codex',strategy:'Native',parallelism:guardian.children?'subagents-observed':'unknown',kind:null,domains:null,start:a.start,
+    return tokens({...empty(),project,provider:'Codex CLI',source:'codex',turns:a.turns??[],guardian,references:a.references,session:a.session,task:null,mode:'Codex',strategy:'Native',parallelism:guardian.children?'subagents-observed':'unknown',kind:null,domains:null,start:a.start,
       model:single(a.models),effort:single(a.efforts),complexity:null,toolCalls:guardian.tools,promptBytes:0,cpuMs:null,rssBytes:null,stateWrites:null,stateBytesWritten:null,...usage,
       calls:a.started||null,followups:a.messages? a.messages-1:null,
       durationMs:complete&&!a.missingTime?a.duration:null,verificationMs:null,status:null,
@@ -421,7 +422,7 @@ function summary(rows) {
       ?cost/accepted.length:null};
 }
 
-const profileKey=r=>JSON.stringify([r.project,r.kind,r.domains,r.complexity,r.effort,r.parallelism]);
+const profileKey=r=>JSON.stringify([r.project,r.provider,r.kind,r.domains,r.complexity,r.effort,r.parallelism]);
 const strategyProfileKey=r=>JSON.stringify([profileKey(r),r.model]);
 const measuredAccepted=r=>r.accepted===true && !r.partial && valid(r.total) && !!r.strategy;
 function adaptationRecommendations(tasks,minSample=5) {
@@ -535,7 +536,7 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
         t.total=t.runTotal; // The session aggregate already carries the parent.
       t.partial=true;
     }
-    for(const k of ['mode','strategy','model','effort','source','complexity','kind','parallelism']) t[k]=single([...new Set(list.map(r=>r[k]??null))]);
+    for(const k of ['mode','strategy','provider','model','effort','source','complexity','kind','parallelism']) t[k]=single([...new Set(list.map(r=>r[k]??null))]);
     t.domains=list.every(r=>r.domains!=null)?unique(list.flatMap(r=>r.domains)):null;
     t.roles=list.every(r=>r.roles!=null)?unique(list.flatMap(r=>r.roles)):null;
     for(const k of ['selected','supplied','used']) t[k]=list.every(r=>r[k]!=null)?unique(list.flatMap(r=>r[k])):null;
@@ -550,7 +551,7 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
     tasks.push(tokens(t));
   }
   const cohorts=[];
-  const dims=compare?['project','strategy','mode','model','effort','complexity']:['project','strategy','mode'];
+  const dims=compare?['project','strategy','mode','provider','model','effort','complexity']:['project','strategy','mode'];
   for(const list of Object.values(Object.groupBy(tasks,r=>JSON.stringify(dims.map(k=>r[k]))))) {
     const stats=summary(list);
     cohorts.push({...Object.fromEntries(dims.map(k=>[k,list[0][k]])),...stats,
@@ -560,8 +561,8 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
   }
   const pairs=[];
   if(compare) for(const [pair,arms] of Object.entries(Object.groupBy(tasks.filter(r=>r.pair),r=>r.pair))) {
-    const base=arms.find(r=>r.mode==='Codex'),candidate=arms.find(r=>['Direct','Standard','Full'].includes(r.mode));
-    if(arms.length===2 && base?.total!=null && candidate?.total!=null && base.project===candidate.project && base.model && base.model!=='mixed' && base.model===candidate.model && base.effort && base.effort!=='mixed' && base.effort===candidate.effort && !base.partial && !candidate.partial)
+    const base=arms.find(r=>r.strategy==='Native'||r.mode==='Codex'),candidate=arms.find(r=>['Direct','Standard','Full'].includes(r.mode));
+    if(arms.length===2 && base?.total!=null && candidate?.total!=null && base.project===candidate.project && base.provider===candidate.provider && base.model && base.model!=='mixed' && base.model===candidate.model && base.effort && base.effort!=='mixed' && base.effort===candidate.effort && !base.partial && !candidate.partial)
       pairs.push({pair,mode:candidate.mode,baseline:base.total,candidate:candidate.total,delta:candidate.total-base.total,
         overheadPercent:Number(((candidate.total/base.total-1)*100).toFixed(2)),
         identical:base.digest&&candidate.digest?base.digest===candidate.digest:null,evidence:'one controlled pair; not a population estimate'});
@@ -573,7 +574,7 @@ export function analyze(records,{labels={},period,compare=false,now=Date.now()}=
 
 export async function checkoutRecords() {
   const data=JSON.parse(await readFile(new URL('../docs/checkout-pilot.json',import.meta.url),'utf8'));
-  return data.map(r=>tokens({...empty(),project:'checkout',pair:'checkout-ui',task:r.session,
+  return data.map(r=>tokens({...empty(),project:'checkout',provider:'Codex CLI',pair:'checkout-ui',task:r.session,
     source:r.mode==='Codex'?'codex':'orchestrator',strategy:r.mode==='Codex'?'Native':'Managed '+r.mode,model:'gpt-6-luna',effort:'low',complexity:null,kind:'ui',domains:['ui'],parallelism:'sequential',
     status:'ready',accepted:null,firstPass:null,selected:null,supplied:null,used:null,partial:false,
     calls:1,followups:0,blocks:0,retries:0,recoveries:0,failed:0,...r,total:r.input+r.output}));
@@ -584,7 +585,7 @@ export function printStats(result,{format='terminal'}={}) {
   const fmt=n=>n==null?'unknown':Number(n.toFixed(2));
   const lines=[(markdown?'## ':'')+'Execution Analytics · '+result.period+' · descriptive, not evidence of savings'];
   for(const r of result.cohorts) lines.push([
-    [r.project,r.strategy||'unknown',r.mode||'unknown',...('model' in r?[r.model||'unknown',r.effort||'unknown',r.complexity||'unknown']:[])].join(' / '),
+    [r.project,r.strategy||'unknown',r.mode||'unknown',...('model' in r?[r.provider||'unknown',r.model||'unknown',r.effort||'unknown',r.complexity||'unknown']:[])].join(' / '),
     'n='+r.n+' linked='+r.linked+' partial='+r.partial,
     'tokens mean/median '+fmt(r.tokens.mean)+'/'+fmt(r.tokens.median)+' ('+r.tokens.known+'/'+r.n+')',
     'ms mean/median '+fmt(r.timeMs.mean)+'/'+fmt(r.timeMs.median)+' ('+r.timeMs.known+'/'+r.n+')',

@@ -2,6 +2,12 @@
 
 **Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
 
+## Provider portability
+
+Managed execution and all benchmark arms now share adapter dispatch, metering and model selection. Local contract tests cover a reference JSON CLI and the built-in Codex path. Passive ingestion remains specific to Codex rollouts. No other vendor wrapper ships yet.
+
+Before listing another integration, verify noninteractive authentication, workspace isolation, sandbox enforcement, cancellation, model selection, usage on failures and independent acceptance in both direct and managed paths. [Claude Code](https://code.claude.com/docs/en/headless), [Gemini CLI](https://geminicli.com/docs/cli/headless/) and [OpenCode](https://opencode.ai/docs/cli/commands/) document machine-readable CLI output. Each still needs an audited wrapper. Cursor needs independent CLI and contract verification. Neither JSON output nor an installed binary establishes compatibility.
+
 ## Orchestrator Benchmark Suite
 
 **Realistic Benchmarks & Methodology Validation** adds eight scenarios to the original three, matched two-way comparisons, cold disposable agent environments and an explicit publication gate. Real-world validation of the isolated provider, quality and cost remains pending. Quick covers one small task, Standard covers seven scenarios and Full rotates all six orders across eleven. A measured speedup or token reduction needs equivalent quality. Keep failed attempts, raw anonymous metrics and negative results. No public estimate until a separately approved run.

@@ -13,6 +13,8 @@ For a goal such as `do not commit`, successful verification leaves the reviewed 
 
 ## Quick start
 
+Managed tasks and the [Benchmark Suite](docs/benchmark.md) share the same provider contract. Choose an installed agent through a trusted JSON CLI v1 wrapper or use the built-in Codex CLI adapter. Only passive history observation currently requires Codex events.
+
 ### Observe the existing chat
 
 With Node.js 22+ and readable local Codex history, start once in a terminal in your project and leave it running.
@@ -39,7 +41,7 @@ CPU and processing time describe the update batch, RSS and cumulative cache writ
 
 See [Staying in the current chat](docs/AI_BOOTSTRAP.md#staying-in-the-current-chat) before choosing managed setup.
 
-Requirements: Node.js 22+, Git, and an authenticated Codex CLI or a trusted coding provider implementing the [JSON CLI contract](#provider-adapter-contract).
+Requirements: Node.js 22+, Git, and a configured coding agent using the built-in adapter or implementing the [JSON CLI contract](#provider-adapter-contract).
 
 ### AI coding chat (recommended)
 
@@ -63,6 +65,8 @@ node tools/agent-orchestrator/src/cli.mjs init
 ```
 
 If the submodule is already recorded in the project, initialize it with `git submodule update --init --recursive` instead. The initializer suggests existing Node.js scripts and package-manager setup, Rust checks, or Go checks. It does **not** execute project commands or replace existing configuration. For other stacks, select `--preset generic` and configure checks manually. Review the generated `.autodev/config.json`, including at least one terminating final check.
+
+For a custom agent, replace the generated `codex` block with the [provider block](#provider-adapter-contract). Install the wrapper outside the repository. Use the agent’s existing local login if it works noninteractively under the requested sandbox. Never put credentials in configuration or argv. Run `node tools/agent-orchestrator/src/cli.mjs doctor --format json` to inspect declarations and executable availability. Doctor cannot attest to authentication or wrapper enforcement.
 
 Commit the submodule and configuration, then run a task directly:
 
@@ -159,7 +163,7 @@ Optional owner configuration (defaults shown):
 }
 ```
 
-All additional calls consume the existing maxAgentCalls, token and time budget. Findings and checkpoint calls have separate bounded counts (1–50); tasks share maxTasks. Discovery/supervisor use the planner model by default. They can be separately configured via `codex.models.discovery` and `codex.models.supervisor`. Unknown usage or uncertain side effects require inspection and a new metered run, not automatic retry.
+All additional calls consume the existing maxAgentCalls, token and time budget. Findings and checkpoint calls have separate bounded counts (1–50); tasks share maxTasks. Discovery/supervisor use the planner model by default. They can be separately configured via the discovery and supervisor entries in the adapter model map. Unknown usage or uncertain side effects require inspection and a new metered run, not automatic retry.
 
 ### Queue dependencies
 
@@ -231,7 +235,7 @@ Use the same `autodev run`, `autodev supervise`, or `autodev chat --supervise` c
 
 ### Provider adapter contract
 
-Codex CLI is the default provider. The core dispatches through a provider interface. For a different coding executor, an owner-installed, trusted wrapper can implement the version-1 JSON CLI contract:
+Projects without a provider selection retain the built-in Codex CLI default. For a different coding executor, an owner-installed, trusted wrapper can implement the version-1 JSON CLI contract:
 
 ```json
 {
@@ -244,13 +248,15 @@ Codex CLI is the default provider. The core dispatches through a provider interf
 }
 ```
 
+The four capabilities above are required for managed execution. Add a stable `name` for attribution. Declare `parallel` for concurrent workers, `reasoning-effort` for optional `provider.effort`, and `cached-input` or `tool-calls` when reporting those metrics. Return optional `usage.cachedInputTokens` as a subset of input and `toolCalls` at the envelope root. Missing counters and model inventory remain unknown. Benchmark adapters also need [direct execution and model selection](docs/benchmark.md#provider-selection).
+
 The wrapper gets `--request /private/path/request.json` (version, role, model, sandbox, workspace, prompt, schema, responsePath, timeoutMs). It must execute only the requested role in the specified workspace, implement the requested read-only or workspace-write sandbox and report usage in its output file:
 
 ```json
 {"version":1,"value":{"status":"implemented","summary":"Updated feature","question":""},"usage":{"inputTokens":1200,"outputTokens":400}}
 ```
 
-The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. Role-specific models are configured through `codex.models`, including for JSON CLI wrappers. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. Other coding executors can integrate through this contract using a compatible trusted wrapper.
+The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. Set role-specific models in `provider.models`. Legacy `codex.models` remains a fallback when that map is absent. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. Other coding executors can integrate through this contract using a compatible trusted wrapper.
 
 ## Target architecture
 
@@ -440,7 +446,7 @@ For continuous progress within a goal, all planned tasks run automatically. New 
 
 ## Budgets and model selection
 
-Configure models in `codex.models` by role, or choose them in `chat`. Empty values use the local CLI default. Economy lowers run caps; Balanced, Quality First and Custom respect the configured ceilings. A user-entered token cap is never allowed to exceed the project's configured ceiling.
+Configure models in `provider.models` for JSON CLI or `codex.models` for Codex by role, or choose them in `chat`. Empty values use the local CLI default. Economy lowers run caps; Balanced, Quality First and Custom respect the configured ceilings. A user-entered token cap is never allowed to exceed the project's configured ceiling.
 
 The total run budget includes task count, repair attempts, agent calls, wall-clock time, command timeout, command output and **reported** token usage. A token budget is evaluated after an agent call and can be exceeded by that call. Missing usage stops the run, rather than allowing unmetered continuation. Token budgets track reported usage, rather than monetary charges or subscription quotas.
 

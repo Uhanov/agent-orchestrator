@@ -4,17 +4,17 @@ import {randomUUID} from 'node:crypto';
 import {execute,passed} from '../../src/process.mjs';
 
 export const repo=fileURLToPath(new URL('../../',import.meta.url));
-export function containerArgs(image,root,name) {
+export function containerArgs(image,root,name,authEnv=[]) {
   // Explicit mounts only. Never expose the checkout, oracle, history or reports.
   const mounts=['src','package.json','scripts/benchmark/run.mjs','scripts/benchmark/report.mjs','scripts/benchmark/isolated.mjs'];
   return ['docker','run','--rm','--pull=never','--name',name,'-i','--user',process.getuid()+':'+process.getgid(),
-    '--workdir',root,'--env','HOME=/tmp','--env','CODEX_HOME=/tmp/codex','--env','CODEX_API_KEY',
+    '--workdir',root,'--env','HOME=/tmp',...authEnv.flatMap(k=>['--env',k]),
     '--volume',root+':'+root+':rw',...mounts.flatMap(f=>['--volume',resolve(repo,f)+':/bench/'+f+':ro']),
     '--entrypoint','node',image,'/bench/scripts/benchmark/isolated.mjs'];
 }
 export async function isolated(root,mode,task,command,plan,timeoutMs) {
   const name='ao-'+randomUUID();
-  const result=await execute(containerArgs(plan.image,root,name),{cwd:root,timeoutMs,
+  const result=await execute(containerArgs(plan.image,root,name,plan.authEnv),{cwd:root,timeoutMs,
     input:JSON.stringify({mode,task,command,model:plan.model,minutes:plan.minutes})});
   if(!passed(result)) {
     await execute(['docker','rm','-f',name],{cwd:root,timeoutMs:10000});

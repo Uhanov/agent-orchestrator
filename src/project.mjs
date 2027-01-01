@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve, isAbsolute, relative } from 'node:path';
 import { git, execute, passed } from './process.mjs';
 import { randomUUID } from 'node:crypto';
-import { validateProvider } from './providers.mjs';
+import { adapterCapabilities,providerModels,validateProvider } from './providers.mjs';
 import { validateParallel } from './scheduler.mjs';
 import { supervisionConfig } from './supervisor.mjs';
 import { validateQA } from './qa.mjs';
@@ -17,16 +17,16 @@ import { WorkspaceError } from './workspace.mjs';
 import { skillsConfig } from './skills.mjs';
 
 export const STANDARD_CONTEXT_FILES = ['AGENTS.md', '.autodev/product.md', '.autodev/rules.md', '.autodev/architecture.md', '.autodev/decisions.md', '.autodev/roadmap.md', '.autodev/regressions.md', '.autodev/lessons.md'];
-export const DEFAULT_CONFIG = {
+export const MANAGED_DEFAULTS = {
   version: 1,
   contextFiles: STANDARD_CONTEXT_FILES,
-  codex: { command: ['codex'], models: {} },
   setup: [],
   checks: { task: [], final: [] },
   limits: { maxTasks: 5, maxAttemptsPerTask: 2, maxAgentCalls: 15, maxMinutes: 45, maxReportedTokens: 300000, commandTimeoutSeconds: 300 },
   adaptation: { enabled: true },
   protectedPaths: ['.autodev', 'AGENTS.md', '.gitmodules', '.github/workflows', 'tools/agent-orchestrator', 'package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', '.env', '.env.production']
 };
+export const DEFAULT_CONFIG = {...MANAGED_DEFAULTS,codex:{command:['codex'],models:{}}};
 export const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 export async function atomicJson(path, data) {
   const tmp = path + '.' + randomUUID() + '.tmp';
@@ -42,10 +42,11 @@ export function validateConfig(c) {
     if (!Number.isSafeInteger(limits?.[key]) || limits[key] < 1) throw new Error('Invalid limit: ' + key);
   }
   const argv = a => Array.isArray(a) && a.length > 0 && a.every(x => typeof x === 'string' && x.length > 0 && !x.includes('\0'));
-  if (!argv(c.codex?.command)) throw new Error('Invalid codex.command');
+  if (c.provider?.kind!=='json-cli'&&!argv(c.codex?.command)) throw new Error('Invalid codex.command');
   const validCommands = a => Array.isArray(a) && a.every(argv);
   if (!validCommands(c.setup) || !validCommands(c.checks?.task) || !validCommands(c.checks?.final) || !c.checks.final.length) throw new Error('Configure setup/checks and at least one final check before running');
-  if (!c.codex.models || Object.values(c.codex.models).some(x => typeof x !== 'string' || !x.trim())) throw new Error('Invalid codex.models');
+  const models=providerModels(c);
+  if (typeof models!=='object'||Array.isArray(models)||Object.values(models).some(x => typeof x !== 'string' || !x.trim())) throw new Error('Invalid provider models');
   const paths = a => Array.isArray(a) && a.every(p => typeof p === 'string' && p.length && !isAbsolute(p) && !p.split(/[\\/]/).includes('..'));
   if (!paths(c.contextFiles) || !paths(c.protectedPaths)) throw new Error('Paths must be relative to repository root');
   validateQuality(c.quality, argv, paths);
@@ -56,6 +57,7 @@ export function validateConfig(c) {
   if (c.qa?.baseline && !runtimeGates.length) throw new Error('QA baseline requires runtime gates');
   supervisionConfig(c.supervision);
   validateParallel(c.parallel);
+  if(c.parallel&&!adapterCapabilities(c).parallel) throw Error('Provider must declare parallel capability');
   validateProvider(c.provider,argv);
   resourceConfig(c.resources);
   tokenBudgetConfig(c.tokenBudget);

@@ -30,14 +30,31 @@ Use `--scenario ID` to select one task, `--modes baseline,orchestrator,skills` f
 
 Plan locally with `npm run benchmark -- --dry-run`. Planning reads inputs and Git revision metadata only. Local tests require Node 22+, Git and a Chromium executable for the panel case. On macOS Chrome uses its standard path. Set BENCH_CHROME to the absolute Chromium executable on other systems. If unavailable, the live panel preflight fails closed. For the test suite the panel test requires macOS Chrome or an explicit BENCH_CHROME.
 
-For real runs the isolated executor requires a local Docker daemon, a trusted, clean Linux image with Node, Git and Codex, and API access via CODEX_API_KEY in the caller's environment. Keep credentials out of manifests, image layers and shell arguments. Coding-agent sandbox support must work inside the image. No privileged mode or host fallback is used. Docker is optional for the rest of Orchestrator. Build only after deciding on an approved CLI version. The build uses an empty context so no project code or solutions enter the image.
+## Provider selection
+
+Use the same [JSON CLI v1](../README.md#provider-adapter-contract) as managed execution. Pass `--adapter /path/provider.json` with the inner provider object alone. For example, a wrapper installed inside your image might declare
+
+```json
+{"kind":"json-cli","name":"team-cli","command":["/opt/agent-wrapper"],"trustedAdapter":true,
+ "capabilities":["read-only","workspace-write","structured-output","usage-reporting","direct","model-selection"]}
+```
+
+Run `npm run benchmark -- --dry-run --adapter /path/provider.json --model vendor/model`. Use a real supported ID. Omit effort unless the wrapper declares `reasoning-effort`. Parallel scenarios require `parallel`. The plan binds the adapter configuration hash and credential variable names. Rates are optional. Missing cache attribution leaves split pricing unknown.
+
+For Baseline, handle `operation: "direct"` with developer permissions, the unmodified task and a null schema. Invoke the ordinary agent without role instructions. Report `value.status` as `completed` on successful process completion with actual v1 usage. Independent checks decide acceptance. Both managed arms use the usual role schemas. The Skills arm additionally supplies scenario guidance.
+
+Real runs require local Docker and a trusted Linux image containing Node, Git, the selected agent and its wrapper if applicable. Its configured command must print a short plain version with `--version` offline. No local profile is mounted. Use noninteractive authentication available inside isolation or opt in to forwarding named credentials with `--auth-env TEAM_TOKEN` (comma-separated uppercase names ending in _KEY, _TOKEN, _PASSWORD or _CREDENTIALS). Values are visible to container processes. Use limited credentials on a trusted host. If login requires copying a personal profile, skip the real benchmark.
+
+### Built-in Codex example
+
+Omit the adapter flag for the legacy default. Keep credentials out of manifests, image layers and shell arguments. Coding-agent sandbox support must work inside the image. No privileged mode or host fallback is used. Docker is optional for the rest of Orchestrator. Build only after deciding on an approved CLI version. The build uses an empty context so no project code or solutions enter the image.
 
 ```sh
 CODEX_VERSION="$(codex --version | awk '{print $NF}')"
 docker build --build-arg CODEX_VERSION="$CODEX_VERSION" -t ao-bench:local - < scripts/benchmark/Dockerfile
 IMAGE="$(docker image inspect ao-bench:local --format '{{.Id}}')"
 MODEL=gpt-6-luna
-bench=(--suite quick --scenario price --modes baseline,orchestrator --rounds 1 --image "$IMAGE" --model "$MODEL" --effort low --tokens 80000 --budget 160000 --estimate 55000 --calls 1 --minutes 5)
+bench=(--auth-env CODEX_API_KEY --suite quick --scenario price --modes baseline,orchestrator --rounds 1 --image "$IMAGE" --model "$MODEL" --effort low --tokens 80000 --budget 160000 --estimate 55000 --calls 1 --minutes 5)
 npm run benchmark -- "${bench[@]}" --dry-run
 ```
 
@@ -59,9 +76,9 @@ Review the manifest, check programs, number of attempts, model, limits and sched
 
 ## Controls
 
-Each arm gets a new temporary Git repository, identical source bytes, model and reasoning settings, task text, public check, workspace-write sandbox and approval policy never. The runner checks the Git tree against the preflight snapshot. It removes only its disposable checkout after measuring. Avoid external worktree overrides. Run in an isolated trusted environment with the same Codex settings and tool access for all modes. The model runs inside a fresh container with the current arm and read-only runner code mounted. The original source checkout, solution fixtures, acceptance program, host chat history and previous outputs are outside those mounts. The judge program is materialized in a sibling directory only after dispatch ends. Each worker gets a new HOME and CODEX_HOME. Use a clean image without bundled task solutions or user history. This does not isolate remote service caches or prevent access to public information over the network. The independent judge executes candidate code on the local host. Use a disposable trusted test machine without personal data, credentials or sensitive network access.
+Each arm gets a new temporary Git repository, identical source bytes, model and reasoning settings, task text, public check, workspace-write sandbox and approval policy never. The runner checks the Git tree against the preflight snapshot. It removes only its disposable checkout after measuring. Avoid external worktree overrides. Run in an isolated trusted environment with the same agent settings and tool access for all modes. The model runs inside a fresh container with the current arm and read-only runner code mounted. The original source checkout, solution fixtures, acceptance program, host chat history and previous outputs are outside those mounts. The judge program is materialized in a sibling directory only after dispatch ends. Each worker gets a new HOME. Use a clean image without bundled task solutions or user history. This does not isolate remote service caches or prevent access to public information over the network. The independent judge executes candidate code on the local host. Use a disposable trusted test machine without personal data, credentials or sensitive network access.
 
-- Baseline sends the complete task to ordinary Codex exec over stdin. The agent can inspect, edit, run tools and self-correct within its turn. No role prompt or response schema is added.
+- Baseline sends the complete task to the selected agent through its direct adapter path. The agent can inspect, edit, run tools and self-correct within its turn. No role prompt or response schema is added.
 - Orchestrator uses the existing managed engine, automatic routing, role permission limits, verification and telemetry. The experiment disables additional Skill guidance for this arm.
 - Orchestrator + Skills uses the same engine with local registry selection enabled. The files are present in every arm. Supplied guidance and provider-confirmed use remain separate. Native discovery may occur in all arms.
 

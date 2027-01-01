@@ -6,10 +6,11 @@ import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {DEFAULT_CONFIG,openProject,validateConfig} from '../../src/project.mjs';
+import {MANAGED_DEFAULTS,openProject,validateConfig} from '../../src/project.mjs';
 import {execute,git,passed} from '../../src/process.mjs';
-import {inspectCodexCLI,codexArgumentPrefix} from '../../src/providers.mjs';
-import {codexUsage} from '../../src/tokenUsage.mjs';
+import {adapterCapabilities,benchmarkProvider} from '../../src/providers.mjs';
+import {callProvider} from '../../src/roles.mjs';
+import {providerCommand} from '../../src/command.mjs';
 import {runMetrics} from '../../src/analytics.mjs';
 import {startRun} from '../../src/engine.mjs';
 import {modes,publish} from './report.mjs';
@@ -24,9 +25,16 @@ export async function prepare(v={}) {
   const suite=v.suite||'quick',size={quick:1,standard:file===builtin?7:2,full:Infinity}[suite];
   const rounds=Number(v.rounds??({quick:1,standard:3,full:6}[suite]));
   const tokens=Number(v.tokens??60000),minutes=Number(v.minutes??5),calls=Number(v.calls??6);
-  const model=v.model||'unspecified',effort=v.effort||'low';
+  assert(v.adapter===undefined||v.adapter.trim(),'Empty adapter path');
+  const adapter=v.adapter?JSON.parse(await readFile(resolve(v.adapter),'utf8')):null;
+  assert(!v.adapter||adapter?.kind==='json-cli','Expected trusted JSON CLI adapter');
+  const model=v.model||'unspecified',effort=v.effort??adapter?.effort??(adapter?null:'low');
+  const selected=benchmarkProvider(adapter,model,effort);
+  const capabilities=adapterCapabilities(selected);
+  const authEnv=v['auth-env']?.split(',')??[];
+  assert(authEnv.every(k=>/^[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|PASSWORD|CREDENTIALS)$/.test(k)),'Expected explicit credential variable names');
   assert(Object.hasOwn({quick:1,standard:1,full:1},suite)&&size&&[rounds,tokens,minutes,calls].every(positive)&&rounds<=100&&minutes<=300,'Invalid limits or suite');
-  assert(/^[a-zA-Z0-9._-]+$/.test(model)&&/^[a-z]+$/.test(effort),'Invalid model or effort');
+  assert(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(model)&&(effort==null||/^[a-z0-9_-]+$/i.test(effort)),'Invalid model or effort');
   assert(Array.isArray(spec.check)&&spec.check.length&&spec.check.every(x=>typeof x==='string'&&x),'Expected trusted check argv');
   assert(typeof spec.skill==='string'&&spec.skill.trim()&&Buffer.byteLength(spec.skill)<=12000,'Provide concise specialist guidance');
   const files=new Map();
@@ -43,6 +51,7 @@ export async function prepare(v={}) {
   const cases=v.scenario?spec.cases.filter(c=>c.id===v.scenario):spec.cases.slice(0,size);
   const arms=(v.modes||'baseline,orchestrator,skills').split(',').map(k=>modes[['baseline','orchestrator','skills'].indexOf(k)]);
   assert(arms.every(Boolean)&&new Set(arms).size===arms.length,'Choose distinct baseline,orchestrator,skills');
+  if(cases.some(c=>c.id==='parallel')&&!capabilities.parallel) throw Error('Parallel capability required');
   const extra=new Map();
   if(file===builtin&&cases.some(c=>c.id==='large')) {
     for(const n of (await readdir(join(repo,'src'))).sort()) if(n.endsWith('.mjs'))
@@ -76,9 +85,9 @@ export async function prepare(v={}) {
     model,effort,rounds,count,minutes,calls,tokens,budget,rates,spend,reserve,schedule,readme:!!v.readme,
     source:hash(JSON.stringify([...files,...extra].map(([n,b])=>[n,hash(b)]))),oracle:hash(oracle),scenario:hash(JSON.stringify(spec)),
     estimatedTokens:estimate*count,estimatedCostRange:rates?[Math.min(...rates),Math.max(...rates)].map(n=>n*estimate*count/1e6):null,
-    maxMinutes:minutes*count,permissions:'workspace-write, approval never',provider:'codex'};
+    maxMinutes:minutes*count,permissions:'workspace-write, approval never',provider:capabilities.name,capabilities,adapterHash:hash(JSON.stringify(selected)),authEnv};
   plan.id=hash(JSON.stringify(plan)).slice(0,20);
-  return {plan,files,cases,oracle,spec,extra};
+  return {plan,files,cases,oracle,spec,extra,adapter,selected};
 }
 
 async function put(root,name,body) {
@@ -90,9 +99,9 @@ export async function workspace(root,data,command,c) {
   const {plan:p,spec,files}=data;
   for(const [name,body] of files) await put(root,name,body);
   const parallel=c.id==='parallel'&&!p.custom;
-  const config=validateConfig({...DEFAULT_CONFIG,adaptation:{enabled:false},skills:{enabled:true},
-    codex:{command,models:{developer:p.model,planner:p.model,reviewer:p.model}},
-    limits:{...DEFAULT_CONFIG.limits,maxAttemptsPerTask:1,maxAgentCalls:p.calls,maxMinutes:p.minutes,maxReportedTokens:p.tokens,commandTimeoutSeconds:p.minutes*60},
+  const config=validateConfig({...MANAGED_DEFAULTS,adaptation:{enabled:false},skills:{enabled:true},
+    ...benchmarkProvider(data.adapter,p.model,p.effort,command),
+    limits:{...MANAGED_DEFAULTS.limits,maxAttemptsPerTask:1,maxAgentCalls:p.calls,maxMinutes:p.minutes,maxReportedTokens:p.tokens,commandTimeoutSeconds:p.minutes*60},
     ...(parallel?{parallel:{maxWorkers:2,tokenReservePerWorker:Math.max(1,Math.floor(p.tokens/2))}}:{}),
     quality:{gates:parallel?c.edit.map((path,i)=>({id:'public-'+i,scope:'unit',stage:'task',argv:[...spec.check,c.id+'-'+i],paths:[path]})):[{id:"public-unit" ,scope:"unit",stage:"task",argv:[...spec.check,c.id],paths:c.edit}]},
     checks:{task:[],final:[spec.check]}});
@@ -108,15 +117,12 @@ export async function workspace(root,data,command,c) {
 }
 
 export async function baseline(root,p,command,task) {
-  const caps=await inspectCodexCLI(command,root);
-  const args=[...codexArgumentPrefix(command,caps,{cwd:root,model:p.model}),'--ephemeral','--json','--color','never','-c','approval_policy="never"'];
-  if(caps.flags.cwd==='exec') args.push('--cd',root);
-  if(caps.flags.model==='exec') args.push('--model',p.model);
-  if(caps.flags.sandbox==='exec') args.push('--sandbox','workspace-write');
-  const result=await execute([...args,'--','-'],{cwd:root,input:task,timeoutMs:p.minutes*60000,ensureGroupExit:true});
-  const {usage,details,toolCalls,skillsUsed}=codexUsage(result.stdout);
+  const config=validateConfig(JSON.parse(await readFile(join(root,'.autodev/config.json'),'utf8')));
+  const result=await callProvider({direct:true,role:'developer',config,cwd:root,directory:join(root,'.git','benchmark-direct'),
+    prompt:task,timeoutMs:p.minutes*60000,ensureGroupExit:true});
+  const {usage,usageDetails:details={},toolCalls=null,skillsUsed}=result;
   const input=details.inputTokens??null,cached=details.cachedInputTokens??null;
-  return {cwd:root,status:passed(result)?'ready':result.timedOut?'timeout':'failed',calls:1,retries:0,toolCalls,
+  return {cwd:root,status:!result.error&&usage.known?'ready':result.timedOut?'timeout':'failed',calls:1,retries:0,toolCalls,
     used:skillsUsed??null,input,cached,uncached:cached==null?null:input-cached,output:details.outputTokens??null,total:usage.known?usage.tokens:null};
 }
 
@@ -134,7 +140,7 @@ export function price(row,rates) {
 }
 async function verify(cwd,argv,ms,metrics) {
   if(ms<=0) return null;
-  const {CODEX_API_KEY,OPENAI_API_KEY,...env}=process.env;
+  const env=Object.fromEntries(['PATH','HOME','TMPDIR','TEMP','SystemRoot','BENCH_CHROME','LANG','USER','LOGNAME','SHELL','__CF_USER_TEXT_ENCODING','XPC_FLAGS','XPC_SERVICE_NAME','DISPLAY','XDG_RUNTIME_DIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
   const r=await execute(argv,{cwd,timeoutMs:ms,ensureGroupExit:true,env});
   if(metrics&&/^\{"productIdReads":\d+\}$/.test(r.stdout.trim())) metrics.productIdReads=JSON.parse(r.stdout).productIdReads;
   return passed(r)?true:r.code===1&&!r.timedOut&&!r.overflow&&!r.interrupted?false:null;
@@ -145,7 +151,7 @@ export async function attempt(data,item,run,expectedTree,provider) {
   const files=c.id==='large'?new Map([...data.files,...data.extra]):data.files;
   const parent=await realpath(await mkdtemp(join(tmpdir(),'ao-bench-')));
   const root=join(parent,'source'),judge=join(parent,'judge');
-  const command=provider??['codex','-c','model_reasoning_effort="'+p.effort+'"'];
+  const command=provider??providerCommand(data.selected).command;
   const acceptance=[process.execPath,join(parent,'accept.mjs'),c.id];
   try {
     await mkdir(root);
@@ -206,7 +212,7 @@ export function admission(plan,rows) {
 }
 async function main() {
   const {values:v}=parseArgs({options:{
-    ...Object.fromEntries(['suite','scenario','modes','image','model','effort','rounds','budget','tokens','minutes','calls','rates','estimate','spend','manifest','confirm','out'].map(k=>[k,{type:'string'}])),
+    ...Object.fromEntries(['adapter','auth-env','suite','scenario','modes','image','model','effort','rounds','budget','tokens','minutes','calls','rates','estimate','spend','manifest','confirm','out'].map(k=>[k,{type:'string'}])),
     'dry-run':{type:'boolean'},readme:{type:'boolean'}
   }});
   const data=await prepare(v),{plan}=data;
@@ -219,19 +225,21 @@ async function main() {
   for(const key of ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY']) assert(!process.env[key],'Unset '+key);
   process.env.GIT_CONFIG_GLOBAL=process.platform==='win32'?'NUL':'/dev/null';
   process.env.GIT_CONFIG_NOSYSTEM='1';
-  assert(plan.image&&process.env.CODEX_API_KEY,'An isolated local image and CODEX_API_KEY are required');
+  assert(plan.image&&plan.authEnv.every(k=>process.env[k]),'Missing image or requested credential variable');
   const dir=resolve(v.out||'benchmark-'+Date.now());
   await mkdir(dir,{mode:0o700});
-  const cli=await execute(['docker','run','--rm','--pull=never','--network=none','--entrypoint','codex',plan.image,'--version'],{cwd:dir,timeoutMs:20000});
-  assert(passed(cli)&&/^codex(?:-cli)? [\w.+-]+$/.test(cli.stdout.trim()),'Cannot verify isolated CLI version');
+  const [binary,...prefix]=providerCommand(data.selected).command;
+  const cli=await execute(['docker','run','--rm','--pull=never','--network=none','--entrypoint',binary,plan.image,...prefix,'--version'],{cwd:dir,timeoutMs:20000});
+  assert(passed(cli)&&/^[a-zA-Z0-9 ._+-]{1,100}$/.test(cli.stdout.trim()),'Cannot verify isolated provider version');
   const reproduce=['npm run benchmark -- --dry-run',plan.custom?'--manifest MANIFEST_PATH':'',
-    '--suite',plan.suite,'--model',plan.model,'--effort',plan.effort,'--image',plan.image,
+    '--suite',plan.suite,'--model',plan.model,...(plan.effort?['--effort',plan.effort]:[]),
+    ...(v.adapter?['--adapter','ADAPTER_PATH']:[]),...(plan.authEnv.length?['--auth-env',plan.authEnv.join(',')]:[]),'--image',plan.image,
     '--rounds',plan.rounds,'--budget',plan.budget,'--tokens',plan.tokens,'--minutes',plan.minutes,'--calls',plan.calls,
     '--estimate',plan.estimatedTokens/plan.count,'--modes',plan.arms.map(a=>['baseline','orchestrator','skills'][modes.indexOf(a)]).join(','),
     ...(v.scenario?['--scenario',v.scenario]:[]),...(plan.rates?['--rates',plan.rates.join(',')]:[]),
     ...(plan.spend?['--spend',plan.spend]:[]),...(plan.readme?['--readme']:[])].filter(Boolean).join(' ');
   const report={plan,environment:{reproduce,node:process.version,platform:process.platform,os:release(),arch:process.arch,processors:cpus().length,
-    memory:totalmem(),codex:cli.stdout.trim(),startedAt:new Date().toISOString()},rows:[],stop:'preflight'};
+    memory:totalmem(),agentVersion:cli.stdout.trim(),startedAt:new Date().toISOString()},rows:[],stop:'preflight'};
   const trees=new Map();
   for(const c of data.cases) trees.set(c.id,await attempt(data,{id:c.id}));
   const dispatch=isolated;
