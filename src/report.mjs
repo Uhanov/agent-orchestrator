@@ -2,6 +2,7 @@ export function renderReport(s) {
   const oneLine = value => String(value ?? '').replace(/[\r\n]+/g,' ').slice(0,2000);
   const evidenceLine = e => typeof e === 'string' ? oneLine(e) : oneLine(e.id+' ['+e.scope+'/'+e.status+'] '+e.details+' (gates: '+e.checkIds.join(', ')+')');
   const lines = [`# Autonomous run ${s.id}`, '', `- Goal: ${oneLine(s.goal.title)}`, `- Status: ${s.status}`, `- Branch: ${s.branch}`, `- Base: ${s.base}`, `- Candidate: ${s.expectedHead}`, `- Agent calls: ${s.agentCalls}`, `- Reported tokens: ${s.reportedTokens} (unknown calls: ${s.unknownUsageCalls})`, ''];
+  lines.push('- Comparative savings: Not measured in this receipt. See project stats for available evidence.');
   if (s.status==='blocked' && (s.unverifiedEdits || s.unknownUsageCalls)) {
     lines.push('- Unverified candidate: '+oneLine(s.worktree),
       '- Inspect git status and git diff HEAD in that worktree. Preserve untracked files. Do not copy over the main checkout.',

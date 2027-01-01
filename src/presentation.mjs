@@ -76,7 +76,7 @@ export function snapshot(project, s, at = new Date().toISOString()) {
       used:[...new Set(usage.flatMap(c=>c.skillsUsed||[]))].map(safeText)}}:{}),
     progress:{completed:s.completed.length,total:s.tasks.length || null}, profile:s.verification?.decisions?.at(-1)?.selectedProfile ?? null,
     tasks:s.tasks.map((t,i)=>({title:safeText(t.title),status:i<s.completed.length?'Completed':i===s.taskIndex&&s.phase==='task:'+t.title?status(s.status):'Pending'})),
-    verificationMs:s.verificationMs??null,
+    verificationMs:s.verificationMs??null, savings:{status:'Not measured in run receipt',source:'project stats'},
     elapsedMs:Number.isFinite(elapsedMs) ? elapsedMs : null, agentCalls:s.agentCalls, agents:calls,
     usage:usageTotals(usage),...(s.status==='blocked'?{recovery:recoveryStatus(s)}:{}),
     reportedTokens:s.reportedTokens,unknownUsageCalls:s.unknownUsageCalls,budgetTokens:s.budgetTokens ?? s.reportedTokens,
@@ -113,6 +113,7 @@ export function renderSummary(s, markdown = true) {
       ' | Supplied: '+(s.execution.supplied.map(text).join(', ')||'none')+' | Provider-confirmed use: '+(s.execution.used.map(text).join(', ')||'unconfirmed'));
   }
   if(s.verificationMs!=null) lines.push('Verification: '+s.verificationMs+' ms · User acceptance: unknown');
+  if(['Completed','Failed','Blocked'].includes(s.status)) lines.push('Comparative savings: Not measured in this receipt · see project stats for available evidence');
   if(s.elapsedMs!==null) lines.push(`Elapsed: ${(s.elapsedMs/1000).toFixed(1)} s`);
   for(const t of s.tasks) lines.push(`- ${t.status} · ${text(t.title)}`);
   for(const a of s.agents) lines.push(`- #${a.call} ${a.role} · ${a.status} · ${a.model?'requested model '+text(a.model):'model unknown'} · ${a.tokens ?? 'unknown'} tokens${a.verdict?' · review '+text(a.verdict):''}`);

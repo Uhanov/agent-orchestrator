@@ -1,3 +1,4 @@
+import {savingsAnalytics} from './savings.mjs';
 import {effortFor,adapterCapabilities} from './providers.mjs';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
@@ -476,7 +477,7 @@ function adaptationRecommendations(tasks,minSample=5) {
 
 // Task links and owner judgements are explicit. A project, a title or a
 // successful turn alone never establishes identity or user acceptance.
-export function analyze(records,{labels={},period,from,to,compare=false,now=Date.now()}={}) {
+export function analyze(records,{labels={},period,from,to,compare=false,now=Date.now(),benchmark=null,rates=null}={}) {
   if(period && !/^[1-9]\d{0,4}d$/.test(period)) throw Error('Expected --period 30d');
   if ((from||to) && period) throw Error('Use either --period or --from/--to');
   for(const d of [from,to].filter(Boolean)) if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d) throw Error('Expected date YYYY-MM-DD');
@@ -581,7 +582,7 @@ export function analyze(records,{labels={},period,from,to,compare=false,now=Date
   }
   const recommendations=adaptationRecommendations(tasks);
   const turns=[...distinct.values()].flatMap(r=>(r.turns||[]).filter(t=>!(period||from||to)||inRange(t.end)).map(t=>({...t,project:r.project})));
-  return {turns,linkedTasks:linkedTasks(turns),period:period||(from||to?[from||'start',to||'present'].join(' to '):'all'),comparison:'descriptive',summary:summary(tasks),cohorts,pairs,recommendations,tasks};
+  return {turns,linkedTasks:linkedTasks(turns),savings:savingsAnalytics(tasks,{benchmark,rates}),period:period||(from||to?[from||'start',to||'present'].join(' to '):'all'),comparison:'descriptive',summary:summary(tasks),cohorts,pairs,recommendations,tasks};
 }
 
 export async function checkoutRecords() {
@@ -613,6 +614,10 @@ export function printStats(result,{format='terminal'}={}) {
   ].join(' · ').replace(/^/,markdown?'- ':'') );
   const latest=result.turns?.filter(t=>t.end).sort((a,b)=>a.end.localeCompare(b.end)).at(-1);
   if(latest) lines.push('Latest turn '+latest.turn+' · '+latest.status+' · tokens '+fmt(latest.total)+' · '+(latest.unknown.tokens||latest.method));
+  const saving=result.savings?.summary;
+  if(saving) lines.push('Savings · '+saving.source+' · '+(saving.tokensSaved==null?'Not measured':fmt(saving.tokensSaved)+' tokens across '+saving.measured+' tasks')+' · '+saving.confidence);
+  for(const item of result.savings?.tasks||[]) lines.push('Run '+item.session+' · actual '+fmt(item.actualTokens)+' tokens / '+fmt(item.actualMs)+' ms · baseline '+(item.baselineTokens==null?'Not measured':fmt(item.baselineTokens)+' tokens / '+fmt(item.baselineMs)+' ms')+' · saved '+(item.tokensSaved==null?'Not measured':fmt(item.tokensSaved)+' tokens ('+fmt(item.tokensSavedPercent)+'%)')+' · '+item.source+' · sample '+item.sample);
+  for(const item of result.savings?.benchmarkPairs||[]) lines.push('Paired benchmark · '+item.id+' / '+item.mode+' · '+fmt(item.tokensSaved)+' tokens · '+fmt(item.tokensSavedPercent)+'% · '+item.confidence);
   for(const p of result.pairs) lines.push((markdown?'- ':'')+'Matched '+p.pair+' · '+p.baseline+' → '+p.candidate+' ('+(p.delta>=0?'+':'')+p.overheadPercent+'%) · identical '+p.identical+' · '+p.evidence);
   for(const t of result.tasks.filter(t=>t.external))
     lines.push((markdown?'- ':'')+t.session+' · completed externally · checks '+(t.external.checks??'unknown')+' · meter coverage '+t.external.coverage+' · lifecycle tokens '+fmt(t.knownLifecycleTokens)+' · partial');

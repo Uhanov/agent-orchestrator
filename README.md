@@ -1,6 +1,8 @@
 # Agent Orchestrator
 
-**Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
+**AI Development Efficiency Layer**
+
+Token Efficiency First · Execution Speed First · Measurable Savings · Minimum Human Intervention · Quality Preservation · Provider Agnostic · Zero Configuration where possible
 
 The Native First approach keeps the current coding agent working in its existing conversation. Protect the owner's scope, measure the full cost of an accepted outcome and add help only for a demonstrated need. Task difficulty alone never justifies another model call.
 
@@ -257,6 +259,10 @@ The wrapper gets `--request /private/path/request.json` (version, role, model, s
 ```
 
 The `value` must match the request's role-specific schema; missing/invalid usage, failure or invalid output blocks continuation. Set role-specific models in `provider.models`. Legacy `codex.models` remains a fallback when that map is absent. Capabilities are an explicit trust declaration, **not proof** of sandbox implementation: audit wrappers before use, keep them outside the candidate worktree, and protect any in-repository support files. Other coding executors can integrate through this contract using a compatible trusted wrapper.
+
+## Product strategy
+
+Agent Orchestrator is an AI Development Efficiency Layer. Its value is demonstrated by lower total effort or elapsed time for an equally verified outcome, including retries, corrections, human intervention and orchestration overhead. Agent count and feature count are not success measures. Use the existing coding agent directly for local work, prefer deterministic tools and add roles, models or parallel work only when evidence supports a benefit. Parallelism must account for coordination, conflict and integration costs. Keep mandatory verification and security intact. [Architecture and efficiency audit](docs/ARCHITECTURE.md) documents the decision boundaries and remaining measurements.
 
 ## Target architecture
 
@@ -585,6 +591,12 @@ autodev stats --project ../goal-breaker --format json
 autodev stats --compare --format chat
 autodev stats --checkout --compare
 ```
+
+### Savings Analytics
+
+`stats` includes a `savings` object and a compact summary. A historical estimate requires at least five earlier independently identified, owner-accepted, successfully checked and fully metered native tasks with matching project, provider, model, reasoning effort, task kind, complexity and domains. The target must meet the same quality requirements. The median baseline is descriptive and is not a causal estimate. Missing evidence is `Not measured`. Differences retain negative values when the orchestrated result costs more or takes longer. Per-run results include actual usage and time, manual follow-up proxy, quality evidence and recorded orchestration overhead. Prices are estimates only when owner-supplied USD rates and complete cached, uncached and output counters are available.
+
+Add `--benchmark /path/to/report.json` to stats or dashboard to inspect successful matched benchmark pairs separately. A measured pair is a single observation, not statistical proof of general savings. The CLI does not repeat an actual task to generate a baseline. The completion receipt does not yet load history and therefore points to project stats for comparisons. User acceptance remains unknown until explicitly recorded through labels.
 
 ### Project dashboard
 

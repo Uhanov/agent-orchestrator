@@ -1,6 +1,18 @@
 # Roadmap
 
-**Native First. Token Efficiency First. Capability-Based Orchestration. Orchestration on Demand.**
+**AI Development Efficiency Layer**
+
+Token Efficiency First · Execution Speed First · Measurable Savings · Minimum Human Intervention · Quality Preservation · Provider Agnostic · Zero Configuration where possible
+
+## Efficiency strategy and sequencing
+
+Product decisions must have a stated expected effect on token consumption, elapsed time, human effort or measurement reliability. Preserve security and required quality gates. Treat workload complexity as context, not a reason to create agents. Measure overhead independently and include failed attempts and corrections in lifecycle cost. Use local history and comparable benchmark results for conservative adaptation, with sample and quality gates. A single benchmark pair establishes an observation only.
+
+1. Establish trustworthy measurement and explicitly report missing baselines. Savings Analytics now distinguishes historical estimates and independently checked benchmark pairs. Validate methodology and coverage with local fixtures before changing routing.
+2. Measure repeated context, observation I/O, verification reuse, worktree setup and dispatch overhead by workload. Remove confirmed waste only after profiling, retaining checkpoints and quality gates.
+3. Evaluate sequential and parallel execution against equally verified baselines with authorized budgets. Account for coordination, retries and integration. Do not execute extra real tasks solely to calculate savings.
+4. Improve adaptive decisions only when comparable samples, quality evidence and uncertainty support the change. Keep owner policy authoritative and disable adaptation when evidence is weak.
+5. Continue project analytics with better lifecycle links, provider-specific passive readers and validated per-role cost attribution. VS Code Extension remains a separate future stage and must justify its maintenance and runtime costs.
 
 ## Project Analytics and Local Dashboard
 

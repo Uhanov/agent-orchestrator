@@ -43,7 +43,7 @@ Changes stay on a candidate branch, never auto-merged or pushed.
 `;
 function show(s) {
   const {guardian,mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted}=runMetrics(s,basename(s.workspace?.root||process.cwd()));
-  console.log(JSON.stringify({ analytics:{guardian,mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted}, ...(s.unverifiedEdits?{unverifiedEdits:s.unverifiedEdits,next:'Inspect git status and git diff HEAD in the candidate. Reconcile unknown usage before further dispatch.'}:{}), id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, resources:s.resources ? {mode:s.config.resources.mode,alerts:s.resources.alerts.length,stop:s.resources.stop,lastCall:s.resources.calls.at(-1),advisories:s.resources.advisories.length} : undefined, provider:adapterCapabilities(s.config).kind, parallel:s.parallel ? {activeWave:s.parallel.activeWave,waves:s.parallel.waves.length,disabled:s.parallel.disabled} : undefined, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
+  console.log(JSON.stringify({ analytics:{guardian,mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted,savings:{status:'Not measured in run receipt',source:'project stats'}}, ...(s.unverifiedEdits?{unverifiedEdits:s.unverifiedEdits,next:'Inspect git status and git diff HEAD in the candidate. Reconcile unknown usage before further dispatch.'}:{}), id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, resources:s.resources ? {mode:s.config.resources.mode,alerts:s.resources.alerts.length,stop:s.resources.stop,lastCall:s.resources.calls.at(-1),advisories:s.resources.advisories.length} : undefined, provider:adapterCapabilities(s.config).kind, parallel:s.parallel ? {activeWave:s.parallel.activeWave,waves:s.parallel.waves.length,disabled:s.parallel.disabled} : undefined, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
 }
 let output;
 async function main() {
@@ -114,14 +114,14 @@ async function main() {
         }
       }
     }
-    const result={...analyze(input.records,{...values,labels}),diagnostics:input.diagnostics};
+    const benchmark=values.benchmark?JSON.parse(await readFile(resolve(values.benchmark),'utf8')):null;
+    const rates=values.rates?JSON.parse(await readFile(resolve(values.rates),'utf8')):null;
+    if(rates && (rates.currency!=='USD'||!rates.models||typeof rates.models!=='object'||Array.isArray(rates.models))) throw Error('Expected USD rates by model');
+    const result={...analyze(input.records,{...values,labels,benchmark,rates}),diagnostics:input.diagnostics};
     if(cmd==='dashboard') {
       if(projects.length!==1||values.checkout) throw Error('Use dashboard for one project');
       const target=values.out?resolve(values.out):join(await mkdtemp(join(tmpdir(),'autodev-dashboard-')),'dashboard.html');
       const {renderDashboard}=await import('./dashboard.mjs');
-      const benchmark=values.benchmark?JSON.parse(await readFile(resolve(values.benchmark),'utf8')):null;
-      const rates=values.rates?JSON.parse(await readFile(resolve(values.rates),'utf8')):null;
-      if(rates && (rates.currency!=='USD'||!rates.models||typeof rates.models!=='object'||Array.isArray(rates.models))) throw Error('Expected USD rates by model');
       await writeFile(target,await renderDashboard(result,benchmark,{rates}),{mode:0o600,flag:'wx'});
       console.log('Dashboard written to '+target);
     } else console.log(values.format==='json'?JSON.stringify(result,null,2):printStats(result,{format:values.format||'terminal'}));
