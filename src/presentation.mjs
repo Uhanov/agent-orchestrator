@@ -96,6 +96,11 @@ export function snapshot(project, s, at = new Date().toISOString()) {
 export function event(project, s, type, data = {}, at = new Date().toISOString()) {
   return {version:1,type,at,runId:s?.id ?? null,...(s?{state:snapshot(project,s,at)}:{}),data};
 }
+export function formatSavings(s) {
+  if(!s || s.baselineTokens==null) return 'Comparative savings: Not measured';
+  const fmt=n=>n==null?'unknown':Number(n.toFixed(2));
+  return `Savings estimate: ${fmt(s.tokensSaved)} tokens (${fmt(s.tokensSavedPercent)}%) · actual ${fmt(s.actualTokens)} / baseline ${fmt(s.baselineTokens)} tokens · time ${fmt(s.actualMs)} / ${fmt(s.baselineMs)} ms · cost actual ${fmt(s.actualCost)} / baseline ${fmt(s.baselineCost)} / saved ${fmt(s.costSaved)} ${s.currency||''} · ${s.source} · n=${s.sample} · ${s.confidence} · interventions ${fmt(s.interventions)} · checks ${fmt(s.quality?.passed)} passed / ${fmt(s.quality?.failed)} failed · orchestration CPU ${fmt(s.overhead?.cpuMs)} ms / prompt ${fmt(s.overhead?.promptBytes)} bytes / ${fmt(s.overhead?.stateWrites)} state writes`;
+}
 export function renderSummary(s, markdown = true) {
   const text = markdown ? md : safeText;
   const lines = [markdown?'## Agent Orchestrator':'Agent Orchestrator', `${s.status} · ${text(s.project)} · ${text(s.goal)}`, `Phase: ${s.phase} | Tasks: ${s.progress.completed}/${s.progress.total ?? '?'} | Profile: ${s.profile ?? 'pending'}`,
@@ -113,7 +118,7 @@ export function renderSummary(s, markdown = true) {
       ' | Supplied: '+(s.execution.supplied.map(text).join(', ')||'none')+' | Provider-confirmed use: '+(s.execution.used.map(text).join(', ')||'unconfirmed'));
   }
   if(s.verificationMs!=null) lines.push('Verification: '+s.verificationMs+' ms · User acceptance: unknown');
-  if(['Completed','Failed','Blocked'].includes(s.status)) lines.push('Comparative savings: Not measured in this receipt · see project stats for available evidence');
+  if(['Completed','Failed','Blocked'].includes(s.status)) lines.push(formatSavings(s.savings));
   if(s.elapsedMs!==null) lines.push(`Elapsed: ${(s.elapsedMs/1000).toFixed(1)} s`);
   for(const t of s.tasks) lines.push(`- ${t.status} · ${text(t.title)}`);
   for(const a of s.agents) lines.push(`- #${a.call} ${a.role} · ${a.status} · ${a.model?'requested model '+text(a.model):'model unknown'} · ${a.tokens ?? 'unknown'} tokens${a.verdict?' · review '+text(a.verdict):''}`);

@@ -1,0 +1,7 @@
+# Comparative efficiency pilot plan
+
+Obtain a separate explicit budget before running. Select multiple realistic, independently testable tasks from distinct difficulty and risk classes. Freeze task text, initial tree, provider, model, effort, permissions, environment and independent acceptance before either arm. Use the same full ordinary coding-agent capability for Baseline and the managed path for Orchestrator. Use fresh isolated environments. Randomize and alternate order across repeated pairs. Record sample size and dispersion. Never rerun a user's live task solely to create a baseline.
+
+Predeclare per-arm and aggregate token, monetary, time and call limits. Account for cached input within input once. Stop on unknown usage, security denial or budget exhaustion. Include failures, recovery, retries, human interventions, and the complete accepted lifecycle. Record provider usage and orchestration CPU, wall time, process starts, state writes, bytes, worktree and verification time separately. Run the same independent checks on every result and record user acceptance separately.
+
+Report each matched pair, median and spread. Show signed token, cost and time differences alongside quality and completeness. Do not claim a general saving from one pair or from unmatched historical tasks. Preserve negative outcomes. Repeat only with approved budget and investigate confounders before changing routing. The Benchmark Suite can prepare the protocol with a dry run. No real model call is authorized by this document.

@@ -9,11 +9,17 @@ const cost=(r,rates)=>{
   return ((r.input-r.cached)*p.input+r.cached*p.cached+r.output*p.output)/1e6;
 };
 const eligible=r=>r.task&&r.attribution==='linked'&&!r.partial&&r.accepted===true&&r.status==='ready'&&r.failed===0&&known(r.passed)&&r.passed>0&&known(r.total)&&r.project&&r.provider&&r.model&&r.model!=='mixed'&&r.effort&&r.effort!=='mixed'&&r.kind&&r.complexity&&Array.isArray(r.domains)&&r.domains.length;
-const sameProfile=(a,b)=>['project','provider','model','effort','kind','complexity'].every(k=>a[k]===b[k])&&JSON.stringify([...a.domains].sort())===JSON.stringify([...b.domains].sort());
-export function savingsAnalytics(tasks,{benchmark=null,rates=null}={}) {
-  const native=tasks.filter(t=>t.strategy==='Native'&&eligible(t));
+const profile=r=>JSON.stringify([r.project,r.provider,r.model,r.effort,r.kind,r.complexity,[...r.domains].sort()]);
+export function savingsAnalytics(tasks,{benchmark=null,rates=null,provisional=false}={}) {
+  const groups=new Map();
+  for(const t of tasks) if(t.strategy==='Native'&&eligible(t)&&t.start&&Number.isFinite(Date.parse(t.start))) {
+    const key=profile(t),group=groups.get(key)||[];
+    group.push({task:t,time:Date.parse(t.start)});groups.set(key,group);
+  }
   const results=tasks.filter(t=>t.source==='orchestrator').map(t=>{
-    const prior=eligible(t)?native.filter(b=>sameProfile(b,t)&&b.start&&t.start&&Date.parse(b.start)<Date.parse(t.start)&&b.task!==t.task):[];
+    const targetEligible=eligible(t)||(provisional&&t.accepted==null&&eligible({...t,accepted:true}));
+    const at=Date.parse(t.start);
+    const prior=targetEligible&&Number.isFinite(at)?(groups.get(profile(t))||[]).filter(b=>b.time<at&&b.task.task!==t.task).map(b=>b.task):[];
     const usable=prior.length>=5?prior:[];
     const base=usable.length?median(usable.map(b=>b.total)):null;
     const time=usable.length&&usable.every(b=>known(b.durationMs))?median(usable.map(b=>b.durationMs)):null;
@@ -21,7 +27,7 @@ export function savingsAnalytics(tasks,{benchmark=null,rates=null}={}) {
     const actualCost=cost(t,rates);
     return {session:t.session,task:t.task,actualTokens:t.total??null,baselineTokens:base,tokensSaved:difference(base,t.total),tokensSavedPercent:percent(base,t.total),
       actualMs:t.durationMs??null,baselineMs:time,timeSavedMs:difference(time,t.durationMs),actualCost,baselineCost:money,costSaved:difference(money,actualCost),
-      currency:rates?.currency==='USD'?'USD':null,source:usable.length?'historical matched cohort':'Not measured',confidence:usable.length?'estimated; descriptive, not causal':'Not measured',sample:usable.length,
+      currency:rates?.currency==='USD'?'USD':null,source:usable.length?'historical matched cohort':'Not measured',confidence:usable.length?(t.accepted==null?'provisional; acceptance unknown; descriptive, not causal':'estimated; descriptive, not causal'):'Not measured',sample:usable.length,
       overhead:{cpuMs:t.cpuMs??null,stateWrites:t.stateWrites??null,stateBytesWritten:t.stateBytesWritten??null,promptBytes:t.promptBytes??null},
       interventions:t.followups??null,quality:{status:t.status??null,accepted:t.accepted??null,passed:t.passed??null,failed:t.failed??null}};
   });

@@ -507,6 +507,9 @@ export function analyze(records,{labels={},period,from,to,compare=false,now=Date
     const key=JSON.stringify([r.project,task||r.session,task?null:r.source]);
     if(!groups.has(key)) groups.set(key,[]);
     groups.get(key).push({...r,task,external,links,followups:valid(label.followups)?label.followups:r.followups,pair:r.pair||id(label.pair),complexity:['low','medium','high','critical'].includes(label.complexity)?label.complexity:r.complexity,
+      kind:r.strategy==='Native'&&r.kind==null&&['feat','fix','perf','refactor','test','docs','build','ci','chore'].includes(label.kind)?label.kind:r.kind,
+      domains:r.strategy==='Native'&&r.domains==null&&Array.isArray(label.domains)&&label.domains.length&&label.domains.every(d=>['ui','core','integration','data','security','release','docs'].includes(d))?unique(label.domains):r.domains,
+      passed:r.strategy==='Native'&&r.passed==null&&valid(label.passed)?label.passed:r.passed,failed:r.strategy==='Native'&&r.failed==null&&valid(label.failed)?label.failed:r.failed,
       accepted:typeof label.accepted==='boolean'?label.accepted:r.accepted,
       firstPass:typeof label.firstPass==='boolean'?label.firstPass:r.firstPass,
       status:['ready','failed','blocked'].includes(label.status)?label.status:r.status});

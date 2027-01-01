@@ -12,6 +12,7 @@ import { startRun, resumeRun } from './engine.mjs';
 import { interactiveRequest } from './preferences.mjs';
 import { planRelease, releaseMarkdown } from './release.mjs';
 import { formatGuardian, formats, presenter, event, blockerCategory } from './presentation.mjs';
+import { completionSavings } from './completionSavings.mjs';
 import { renderReport } from './report.mjs';
 import { diagnoseProject, formatDoctorReport } from './doctor.mjs';
 import { applySetup, formatSetupReport, planSetup } from './setup.mjs';
@@ -41,9 +42,9 @@ For a Git submodule, replace autodev with node tools/agent-orchestrator/src/cli.
 run or supervise without --goal selects the highest-priority new approved backlog goal.
 Changes stay on a candidate branch, never auto-merged or pushed.
 `;
-function show(s) {
+function show(s,savings) {
   const {guardian,mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted}=runMetrics(s,basename(s.workspace?.root||process.cwd()));
-  console.log(JSON.stringify({ analytics:{guardian,mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted,savings:{status:'Not measured in run receipt',source:'project stats'}}, ...(s.unverifiedEdits?{unverifiedEdits:s.unverifiedEdits,next:'Inspect git status and git diff HEAD in the candidate. Reconcile unknown usage before further dispatch.'}:{}), id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, resources:s.resources ? {mode:s.config.resources.mode,alerts:s.resources.alerts.length,stop:s.resources.stop,lastCall:s.resources.calls.at(-1),advisories:s.resources.advisories.length} : undefined, provider:adapterCapabilities(s.config).kind, parallel:s.parallel ? {activeWave:s.parallel.activeWave,waves:s.parallel.waves.length,disabled:s.parallel.disabled} : undefined, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
+  console.log(JSON.stringify({ analytics:{guardian,mode,uncached,durationMs,verificationMs,retries,blocks,recoveries,accepted,savings:savings||{source:'Not measured',sample:0}}, ...(s.unverifiedEdits?{unverifiedEdits:s.unverifiedEdits,next:'Inspect git status and git diff HEAD in the candidate. Reconcile unknown usage before further dispatch.'}:{}), id: s.id, goal: s.goal.title, status: s.status, phase: s.phase, branch: s.branch, worktree: s.worktree, completed: s.completed.length, tasks: s.tasks.length, agentCalls: s.agentCalls, reportedTokens: s.reportedTokens, unknownUsageCalls: s.unknownUsageCalls, question: s.question, resources:s.resources ? {mode:s.config.resources.mode,alerts:s.resources.alerts.length,stop:s.resources.stop,lastCall:s.resources.calls.at(-1),advisories:s.resources.advisories.length} : undefined, provider:adapterCapabilities(s.config).kind, parallel:s.parallel ? {activeWave:s.parallel.activeWave,waves:s.parallel.waves.length,disabled:s.parallel.disabled} : undefined, supervision:s.supervision ? {findings:s.supervision.findings.length,replans:s.supervision.replans,maxReplans:s.supervision.limits.maxReplans} : undefined }, null, 2));
 }
 let output;
 async function main() {
@@ -160,7 +161,8 @@ async function main() {
       else if (cmd === 'report') {
         const state = id ? await readJson(join(runDir(project,id),'state.json')) : (await listRuns(project))[0];
         if (!state) throw new Error('No runs available');
-        if(output) output.emit(event(project,state,'run.snapshot')); else console.log(renderReport(state));
+        const savings=await completionSavings(project,state,{labelsPath:values.labels,ratesPath:values.rates});
+        if(output) {const receipt=event(project,state,'run.snapshot');receipt.state.savings=savings;output.emit(receipt);} else console.log(renderReport(state,savings));
       }
       else if (cmd === 'unlock') { await unlock(project); console.log('Stale lock removed.'); }
       else if (cmd === 'chat') {
@@ -172,13 +174,17 @@ async function main() {
         finally { rl.close(); }
         if (request) {
           const result=await startRun(project,request.goal,request.preferences,{supervise:!!values.supervise});
-          show(result);
+          show(result,await completionSavings(project,result,{labelsPath:values.labels,ratesPath:values.rates}));
           if(result.status!=='ready') process.exitCode=2;
         } else console.log('Cancelled; no agent was invoked.');
       } else if (cmd === 'run' || cmd === 'supervise' || cmd === 'resume') {
         if (cmd === 'resume' && !id) throw new Error('Provide a run ID');
-        const result = cmd !== 'resume' ? await startRun(project, values.goal, {}, {supervise:cmd === 'supervise',onEvent:output?.emit}) : await resumeRun(project, id, values.answer,{onEvent:output?.emit});
-        if(!output) show(result);
+        let terminal;
+        const onEvent=output?(receipt=>{if(/^run\.(completed|blocked|failed)$/.test(receipt.type)) terminal=receipt; else output.emit(receipt);}):undefined;
+        const result = cmd !== 'resume' ? await startRun(project, values.goal, {}, {supervise:cmd === 'supervise',onEvent}) : await resumeRun(project, id, values.answer,{onEvent});
+        const savings=await completionSavings(project,result,{labelsPath:values.labels,ratesPath:values.rates});
+        if(!output) show(result,savings);
+        else if(terminal) {terminal.state.savings=savings;output.emit(terminal);}
         if (result.status !== 'ready') process.exitCode = 2;
       } else throw new Error('Unknown command: ' + cmd);
     }
