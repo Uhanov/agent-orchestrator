@@ -33,7 +33,7 @@ test('read-only rollout import, cumulative and incremental usage, cache, labels 
   const first=lines([meta('a'),event('task_started',{turn_id:'t'}),event('user_message',{message:'SECRET_MESSAGE'}),
     {type:'turn_context',payload:{model:'gpt-6-luna',effort:'low'}},usage(10),usage(10),usage(20)]);
   await writeFile(file,first);
-  assert.equal((await read()).records[0].total,21);
+  assert.equal((await read()).records[0].total,null);
   const end=lines([event('task_complete',{turn_id:'t',duration_ms:25})]);
   await appendFile(file,end.slice(0,20));
   assert.equal((await read()).records[0].partial,true);
@@ -44,7 +44,7 @@ test('read-only rollout import, cumulative and incremental usage, cache, labels 
   await writeFile(join(dir,zlib.zstdCompressSync?'b.jsonl.zst':'b.jsonl'),zlib.zstdCompressSync?.(b)??b);
   const result=await read();
   assert.equal(result.diagnostics.duplicates,1);
-  assert.deepEqual(result.records.map(x=>x.total).sort((a,b)=>a-b),[10,21]);
+  assert.deepEqual(result.records.map(x=>x.total).sort((a,b)=>a-b),[null,10]);
   assert.equal(result.records.find(r=>r.session==='a').durationMs,25);
   const again=await read();
   assert.deepEqual(result.records,again.records);
@@ -167,17 +167,42 @@ test('linked external completion retains failed costs and excludes the rest of t
   labels['orchestrator:'+run].completion.coverage='exclusive';
   assert.equal(analyze([blocked,parent],{labels}).tasks[0].knownLifecycleTokens,null);
   const metered={...blocked,total:287351};
-  assert.equal(analyze([metered,parent]).summary.tokens.sum,181);
+  assert.equal(analyze([metered,parent]).summary.tokens.sum,30);
   const exclusive=analyze([metered,parent,parent],{labels});
   assert.equal(exclusive.tasks[0].knownLifecycleTokens,287381);
-  assert.equal(exclusive.summary.tokens.sum,287532);
+  assert.equal(exclusive.summary.tokens.sum,287381);
   labels['orchestrator:'+run].completion.coverage='inclusive';
   const inclusive=analyze([{...metered,total:20,knownTokens:20},parent],{labels});
   assert.equal(inclusive.tasks[0].knownLifecycleTokens,30);
-  assert.equal(inclusive.summary.tokens.sum,181);
+  assert.equal(inclusive.summary.tokens.sum,30);
   assert.equal(task.external.checks,'passed');
   assert.equal(task.accepted,null);
   assert.equal(result.summary.tokensPerAccepted,null);
   assert.equal(result.summary.blockedOutcomes,1);
-  assert.equal(result.summary.tokens.sum,181);
+  assert.equal(result.summary.tokens.sum,30);
+});
+
+test('split rollouts retain independent turns, missing opening is unknown and large bounded deltas survive',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'turn-history-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await git(dir,'init');
+  const home=join(dir,'history'),cache=join(dir,'cache');
+  await mkdir(join(home,'sessions'),{recursive:true});
+  const msg=(type,props)=>({type:'event_msg',timestamp:'2027-01-02T10:00:00Z',payload:{type,...props}});
+  const meter=n=>msg('token_count',{info:{total_token_usage:{input_tokens:n-1,cached_input_tokens:0,output_tokens:1}}});
+  const file=async(name,turn_id,n,opening)=>writeFile(join(home,'sessions',name+'.jsonl'),
+    [{type:'session_meta',payload:{id:'shared',cwd:dir}},...(opening?[meter(opening)]:[]),msg('task_started',{turn_id}),
+    meter(n),meter(n),msg('task_complete',{turn_id,duration_ms:21000})].map(x=>JSON.stringify(x)).join('\n')+'\n');
+  await file('a','first',1488727408);
+  await file('b','second',1436878329);
+  await file('c','large',1488727508,100);
+  await file('copy','large',1488727508,100);
+  const {history}=await import('../src/analytics.mjs');
+  const data=analyze((await collect(dir,{home,cache})).records,{compare:true});
+  assert.equal(history(data,{recent:'10'}).length,3);
+  assert.equal(history(data,{task:'first'})[0].unknown.tokens,'missing opening counter');
+  assert.equal(history(data,{task:'second'})[0].total,null);
+  assert.equal(history(data,{task:'large'})[0].total,1488727408);
+  assert.equal(data.cohorts[0].tokens.known,0);
+  assert.equal(data.summary.tokens.sum,null);
 });

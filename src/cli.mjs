@@ -2,7 +2,7 @@
 import {adapterCapabilities} from './providers.mjs';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { runMetrics,collect,analyze,printStats,checkoutRecords,clearAnalyticsCache } from './analytics.mjs';
+import { history,historyText,runMetrics,collect,analyze,printStats,checkoutRecords,clearAnalyticsCache } from './analytics.mjs';
 import { writeFile,readFile,mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename,join,resolve } from 'node:path';
@@ -23,7 +23,7 @@ const usage = `Autodev — bounded local autonomous development
   autodev setup [--preview|--apply]
   autodev doctor [--format json]
   autodev observe [--project DIR] [--once|--status] [--format terminal|chat|json|jsonl]
-  autodev stats [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format terminal|chat|json]
+  autodev stats [--recent N | --task ID] [--project DIR|NAME] [--compare] [--period 30d] [--labels FILE] [--checkout] [--format terminal|chat|json]
   autodev dashboard [--project DIR] [--period 7d] [--from YYYY-MM-DD --to YYYY-MM-DD] [--benchmark FILE] [--out FILE]
   autodev stats --clear-cache [--project DIR]
   autodev chat [--supervise]
@@ -49,7 +49,7 @@ function show(s,savings) {
 let output;
 async function main() {
   const { values, positionals } = parseArgs({ options: {
-    status:{type:'boolean'},once:{type:'boolean'},compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'}, to:{type:'string'},out:{type:'string'},benchmark:{type:'string'},rates:{type:'string'},'clear-cache':{type:'boolean'},
+    recent:{type:'string'},task:{type:'string'},status:{type:'boolean'},once:{type:'boolean'},compare:{type:'boolean'},period:{type:'string'},labels:{type:'string'},checkout:{type:'boolean'}, to:{type:'string'},out:{type:'string'},benchmark:{type:'string'},rates:{type:'string'},'clear-cache':{type:'boolean'},
     format:{type:'string'}, project: { type:'string', multiple:true }, preset: { type:'string' }, goal: { type:'string' }, answer: { type:'string' }, current:{type:'string'}, from:{type:'string'}, help: { type:'boolean', short:'h' }, version:{type:'boolean',short:'v'}, supervise:{type:'boolean'}, apply:{type:'boolean'}, preview:{type:'boolean'}
   }, allowPositionals: true });
   const [cmd, id, ...extra] = positionals;
@@ -67,6 +67,8 @@ async function main() {
       if(['json','jsonl'].includes(values.format)) console.log(JSON.stringify(state));
       else {
         console.log('Observer · '+state.health+' · PID '+(state.pid??'unknown'));
+        const stamp=n=>n?new Date(n).toISOString():'unknown';
+        console.log('Heartbeat '+stamp(state.heartbeatAt)+' · checked '+stamp(state.sourceCheckedAt)+' · last event '+(Object.values(state.events||{}).map(x=>x.at).filter(Boolean).sort().at(-1)||'unknown')+' · active '+(state.active?.join(', ')||'none reported'));
         if(state.latest && state.latestSample) console.log(renderCompletion(state.latestSample,state.latest,values.format));
       }
       return;
@@ -119,6 +121,11 @@ async function main() {
     const rates=values.rates?JSON.parse(await readFile(resolve(values.rates),'utf8')):null;
     if(rates && (rates.currency!=='USD'||!rates.models||typeof rates.models!=='object'||Array.isArray(rates.models))) throw Error('Expected USD rates by model');
     const result={...analyze(input.records,{...values,labels,benchmark,rates}),diagnostics:input.diagnostics};
+    if(cmd==='stats' && (values.recent!==undefined||values.task!==undefined)) {
+      const rows=history(result,values);
+      console.log(values.format==='json'?JSON.stringify(rows,null,2):historyText(rows,!!values.task,values.format==='chat'));
+      return;
+    }
     if(cmd==='dashboard') {
       if(projects.length!==1||values.checkout) throw Error('Use dashboard for one project');
       const target=values.out?resolve(values.out):join(await mkdtemp(join(tmpdir(),'autodev-dashboard-')),'dashboard.html');

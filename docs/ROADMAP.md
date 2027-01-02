@@ -4,6 +4,10 @@
 
 Token Efficiency First · Execution Speed First · Measurable Savings · Minimum Human Intervention · Quality Preservation · Provider Agnostic · Zero Configuration where possible
 
+## Native history reliability
+
+Turn history now preserves split rollouts, unknown opening counters and large valid deltas. Status reports active IDs, heartbeat and source checks independently of completion time. Compact cursor snapshots avoid serializing the same data twice. Full deduplication identities remain necessary for replay. Monitor growth on long sessions. Local sleep and silent notification recovery use reconciliation. Real sleep and client restart still need field evidence.
+
 ## Efficiency Optimization & Overhead Reduction
 
 The existing Direct route dispatches one Developer on supported bounded tasks with deterministic proof and preserves required gates. In the local CSS fixture Direct used one fake call and 4,785 prompt bytes, while forced Full used four fake calls and 24,501 bytes. This is a fixture measurement, not evidence of provider-token savings. Resource selection uses only configured models and evidence gates. Parallel workers require owner configuration, dependency and scope checks. These mechanisms do not by themselves prove speedup or token savings. Full and Standard may transfer repeated role instructions and context. Worktree setup and Git checks create processes for safety and isolation. Gate reuse is content- and policy-sensitive and avoids repeated deterministic checks when safe. Provider prompt caching and real parallel acceleration remain unverified.

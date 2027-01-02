@@ -31,6 +31,14 @@ Directory notifications follow multiple chats by session ID. Only exact canonica
 
 When recursive notifications fail, `scope: limited` uses directory and file subscriptions where permitted. Every 30 seconds it reconciles the sessions root, current local date, known sessions and up to 16 recent filenames from startup. It does not recursively rescan history. If all notifications fail, changes to older untracked rollouts outside these paths may be missed. Updates read appended events with a short boundary check. The observer saves counters and cursors under `~/.cache/agent-orchestrator/observe-v4` or uses memory when storage is unavailable. It never writes to the conversation.
 
+#### Request history and observer health
+
+Run `autodev stats --recent 10` for timestamped native turns and managed tasks. Use `autodev stats --task ID` with a turn, session, linked task or run ID. Add `--format json` for receipts or `--format chat` for Markdown. Titles use model and route metadata to keep conversations private. Native completion leaves acceptance unknown. Explicit task IDs alone link turns within a session. Query time filters use UTC.
+
+`observe --status` distinguishes a live idle observer from an active turn. Compare heartbeat, source check and event times with the last completed ID. A quiet source can keep the same completion for hours. Source failures are retried during reconciliation. Restart through the existing service manager only if needed. The compact cursor retains the latest receipt and deduplication index. Stats reconstructs history from the original logs and merges split rollouts by turn ID. Keep those logs available.
+
+The raw session meter in observer diagnostics may predate the current file. Stats uses deltas at turn boundaries and keeps unbounded turns unknown. Comparison distributions require linked complete records. No cache ratio proves savings or subscription consumption.
+
 #### Automatic completion reports
 
 Leave the observer running. Each matched terminal event produces a compact receipt in the terminal. Use `observe --format chat` for Markdown, `--format jsonl` for streaming or `observe --once --format json` for the latest completed turn of the selected conversation. A snapshot during an active turn can show an earlier completion. Compare the turn ID and end timestamp. A cold start reconstructs the latest receipt, subsequent starts catch up from retained cursors. Startup checks recent files, so an older inactive chat may need a new event or a matching thread ID. Keep one observer per project.

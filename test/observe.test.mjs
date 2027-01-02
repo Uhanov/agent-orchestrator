@@ -177,7 +177,11 @@ test('persistent observer recovers silent notifications and downtime, rejects du
     await assert.rejects(observerService(root,opts),/already running/);
     await appendFile(file,event(30,2)+msg('task_complete','first'));
     for(let i=0;i<60&&!(await status()).latest;i++) await new Promise(resolve=>setTimeout(resolve,50));
-    assert.equal((await status()).latest.total,20);
+    const live=await status();
+    assert.equal(live.latest.total,20);
+    assert.ok(live.heartbeatAt && live.sourceCheckedAt);
+    assert.equal(live.health,'idle');
+    assert.deepEqual(live.active,[]);
     assert.equal(events.at(-1).overhead.agentCalls,0);
   } finally {await stop();}
   await appendFile(file,msg('task_started','second')+event(40,3)+msg('task_complete','second'));

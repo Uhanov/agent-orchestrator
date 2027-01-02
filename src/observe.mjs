@@ -57,7 +57,7 @@ export async function observe(project,{
     const key=JSON.stringify([guardian.turn,guardian.reason]);
     guardian.notify=!!guardian.reason && notices.get(record?.session)!==key;
     if(record) notices.set(record.session,key);
-    emit({lastEvent:value?.lastEvent??null,offset:value?.offset??null,version,completions,observerMs:performance.now()-started,strategy:'Native',management:'unavailable for the existing chat',guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
+    emit({latestCompleted:value?.turns?.at(-1)??null,activeTurn:value?.active?.turn??null,lastEvent:value?.lastEvent??null,offset:value?.offset??null,version,completions,observerMs:performance.now()-started,strategy:'Native',management:'unavailable for the existing chat',guardian,signals,liveUpdate:!clock && !!record && begin!==started,mode:'passive',status,scope,session:record?.session??null,threadMatch:thread&&record?thread===record.session:null,
       sessionUsage:record?{input:record.input,cached:record.cached,uncached:record.uncached,output:record.output,total:record.total}:null,
       partial:record?.partial??true,storage,overhead:{agentCalls:0,promptBytes:0,checks:0,worktrees:0,
         cpuMs:(used.user+used.system)/1000,elapsedMs:performance.now()-begin,rssBytes:process.memoryUsage.rss(),
@@ -99,12 +99,12 @@ export async function observe(project,{
     if(!once && !prev && !initial && completed.length>1) {
       completions.unshift(...completed.slice(0,-1).filter(t=>Date.parse(t.end)>=connected));
     }
-    const record=codexHistory.record(value,basename(root));
+    const record=codexHistory.record(value,basename(root),{sessionMeter:true});
     if(!record || value.nestedWorkspace) return false;
     if(!once && !watcher) followFile(file,info.ino);
     // Keep the new byte cursor in memory for tool chatter. Only publish
     // and checkpoint a changed observation, never replay the same meter.
-    if(!completions.length && !initial && prev && JSON.stringify(value.signals)===JSON.stringify(prev.value.signals) && JSON.stringify({...record,turns:null})===JSON.stringify({...codexHistory.record(prev.value,basename(root)),turns:null})) return false;
+    if(!completions.length && !initial && prev && JSON.stringify(value.signals)===JSON.stringify(prev.value.signals) && JSON.stringify({...record,turns:null})===JSON.stringify({...codexHistory.record(prev.value,basename(root),{sessionMeter:true}),turns:null})) return false;
     current=file;
     if(!once && !watcher && !closed) followDirectory(dirname(file));
     let storage=same?'cached':'memory';
@@ -112,9 +112,12 @@ export async function observe(project,{
     if(!same && !inside(root,cacheRoot) && !inside(resolve(home),cacheRoot)) {
       try {
         await mkdir(join(cache,'observe-v4'),{recursive:true,mode:0o700});
-        await atomicJson(target,entry);
+        // Preserve the cursor and deduplication state. Only the latest receipt
+        // is needed to detect new completions after restart.
+        const saved={...entry,value:{...value,turns:completed.slice(-1)}};
+        counters.cacheBytesWritten+=await atomicJson(target,saved,true);
         counters.cacheWrites++;
-        counters.cacheBytesWritten+=Buffer.byteLength(JSON.stringify(entry,null,2))+1;
+
         storage='saved';
       } catch { /* No permission changes. Keep the cursor in memory. */ }
     }
@@ -164,7 +167,13 @@ export async function observe(project,{
           await handle.close();
         }
       } catch {readable=false;}
-      heartbeat(readable,Object.fromEntries([...states.values()].filter(x=>x.value.session&&!x.value.nestedWorkspace).map(({value})=>[value.session,{at:value.lastEvent,offset:value.offset}])));
+      const events=Object.create(null);
+      for(const {value} of states.values()) {
+        if(!value.session||value.nestedWorkspace) continue;
+        const prior=events[value.session];
+        if(!prior||(value.lastEvent||'')>=(prior.at||'')) events[value.session]={at:value.lastEvent,offset:value.offset,activeTurn:value.active?.turn??null};
+      }
+      heartbeat(readable,events);
     }
     const now=new Date();
     const day=join(dir,String(now.getFullYear()),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0'));

@@ -28,10 +28,12 @@ export const MANAGED_DEFAULTS = {
 };
 export const DEFAULT_CONFIG = {...MANAGED_DEFAULTS,codex:{command:['codex'],models:{}}};
 export const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
-export async function atomicJson(path, data) {
+export async function atomicJson(path, data, compact=false) {
   const tmp = path + '.' + randomUUID() + '.tmp';
-  await writeFile(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+  const body=JSON.stringify(data,null,compact?0:2)+'\n';
+  await writeFile(tmp, body, { mode: 0o600 });
   await rename(tmp, path);
+  return Buffer.byteLength(body);
 }
 export function validateConfig(c) {
   if (!c || c.version !== 1) throw new Error('Unsupported or missing config version');

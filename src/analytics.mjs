@@ -81,7 +81,7 @@ function addUsage(a,u,cumulative,key) {
   if (cumulative) {
     if (a.last && (a.last.input>next.input || a.last.output>next.output)) a.invalid=true;
     if(a.last && valid(a.last.cached) && valid(next.cached) && next.cached<a.last.cached) a.invalid=true;
-    if(a.last && a.last.total===next.total) return;
+    if(a.last && a.last.total===next.total && !a.invalid) return;
     if(a.delta && (next.input<(a.last?.input??0)+a.delta.input || next.output<(a.last?.output??0)+a.delta.output)) a.invalid=true;
     a.last=next;
     a.delta=null;
@@ -103,10 +103,10 @@ function finishTurn(a,p,e) {
   const t=a.active,g=a.guard;
   if(!t?.turn || t.turn!==p.turn_id) return;
   const end=date(e.timestamp),after=meter(a);
-  const reason=t.broken||a.untrusted?'incomplete or reset counters':!t.measured?'no new usage event':
+  const reason=t.broken||a.untrusted||!after?'incomplete or reset counters':!t.measured?'no new usage event':
     !t.base&&!t.incremental?'missing opening counter':null;
   const difference=k=>reason||!valid(after?.[k])||t.base&&!valid(t.base[k])?null:after[k]-(t.base?.[k]??0);
-  const input=difference('input'),cached=difference('cached'),output=difference('output'),total=difference('total');
+  const input=difference('input'),cached=valid(difference('cached'))&&difference('cached')<=input?difference('cached'):null,output=difference('output'),total=difference('total');
   t.messages=Math.max(t.messages,t.userItems??0);
   const guardian=passiveSummary(a);
   const row={session:a.session,turn:t.turn,task:t.task,scope:t.task?'linked turn':'turn',start:t.start,end,
@@ -190,7 +190,7 @@ function consume(a,e,root) {
     if(info?.total_token_usage && (!a.invalid||a.last!==prior)) a.untrusted=false;
     a.invalid=invalid||a.invalid;
     const g=a.guard;
-    if(g && !g.finished && a.active?.before) {
+    if(g && !g.finished && a.active?.before && a.last) {
       const raw=a.invalid || a.delta || a.awaiting?null:a.last.total-a.active.before.total;
       if(raw>(g.raw??0)) {
         g.burn=(g.burn??0)+raw-(g.raw??0);
@@ -309,17 +309,21 @@ export const codexHistory={
     } finally {stream.destroy();raw.destroy();}
     return a;
   },
-  record(a,project) {
+  record(a,project,{sessionMeter=false}={}) {
     if(a.skip||!a.session) return null;
     const complete=a.started>0 && a.started===a.ended && !a.tail;
-    const usage=a.invalid||a.awaiting?null:a.last&&a.delta?
-      Object.fromEntries(Object.keys(a.last).map(k=>[k,sum([a.last[k],a.delta[k]])])):a.last||a.delta;
+    // A session snapshot can include usage from before this rollout.
+    const turns=a.turns??[];
+    const bounded=complete && turns.length===a.started && turns.every(t=>valid(t.total));
+    const usage=sessionMeter ? (a.invalid||a.awaiting?null:meter(a)) :
+      bounded ? Object.fromEntries(['input','cached','output','total'].map(k=>[k,sum(turns.map(t=>t[k]))])) :
+      !a.started&&!a.last&&!a.invalid?a.delta:null;
     const guardian=passiveSummary(a);
     return tokens({...empty(),project,provider:'Codex CLI',source:'codex',turns:a.turns??[],guardian,references:a.references,session:a.session,task:null,mode:'Codex',strategy:'Native',parallelism:guardian.children?'subagents-observed':'unknown',kind:null,domains:null,start:a.start,
-      model:single(a.models),effort:single(a.efforts),complexity:null,toolCalls:guardian.tools,promptBytes:0,cpuMs:null,rssBytes:null,stateWrites:null,stateBytesWritten:null,...usage,
+      model:single(a.models),effort:single(a.efforts),complexity:null,toolCalls:sessionMeter?guardian.tools:sum(turns.map(t=>t.tools)),promptBytes:0,cpuMs:null,rssBytes:null,stateWrites:null,stateBytesWritten:null,...usage,
       calls:a.started||null,followups:a.messages? a.messages-1:null,
-      durationMs:complete&&!a.missingTime?a.duration:null,verificationMs:null,status:null,
-      selected:null,used:a.skills??null,accepted:null,firstPass:null,partial:!complete||!usage||!a.messages});
+      durationMs:complete&&turns.length===a.started?sum(turns.map(t=>t.durationMs)):null,verificationMs:null,status:null,
+      selected:null,used:a.skills??null,accepted:null,firstPass:null,partial:!complete||!usage||!a.messages||!!a.invalid});
   }
 };
 
@@ -393,7 +397,28 @@ export async function collect(root,{home=process.env.CODEX_HOME||join(homedir(),
       const identity=r.source+':'+r.session;
       if(records.has(identity)) {
         diagnostics.duplicates++;
-        if((records.get(identity).total??-1)>=(r.total??-1)) continue;
+        const old=records.get(identity);
+        if(!run && (old.turns?.length||r.turns?.length)) {
+          // A resumed session may span several rollouts. Preserve each bounded
+          // receipt once, without joining meters across file boundaries.
+          const index=new Map();
+          for(const row of [...old.turns,...r.turns]) {
+            const prior=index.get(row.turn);
+            if(!prior) index.set(row.turn,row);
+            else if(['input','cached','output','total','durationMs'].some(k=>row[k]!==prior[k]))
+              index.set(row.turn,{...row,input:null,cached:null,uncached:null,output:null,total:null,durationMs:null,
+                coverage:'partial',unknown:{...row.unknown,tokens:'conflicting duplicate receipts'}});
+          }
+          const turns=[...index.values()].sort((a,b)=>String(a.end).localeCompare(String(b.end)));
+          const references=[...new Map([...(old.references||[]),...(r.references||[])].map(x=>[x.turn,x])).values()];
+          const merged={...r,turns,references,start:turns[0].start,partial:old.partial||r.partial||turns.some(t=>t.total==null),
+            calls:turns.length,followups:null,model:single([...new Set(turns.map(t=>t.model))]),effort:single([...new Set(turns.map(t=>t.effort))])};
+          for(const k of ['input','cached','uncached','output','total','durationMs']) merged[k]=sum(turns.map(t=>t[k]));
+          merged.toolCalls=sum(turns.map(t=>t.tools));
+          records.set(identity,merged);
+          continue;
+        }
+        if((old.total??-1)>=(r.total??-1)) continue;
       }
       records.set(identity,r);
     } catch {diagnostics.unreadable++;}
@@ -569,7 +594,14 @@ export function analyze(records,{labels={},period,from,to,compare=false,now=Date
   const cohorts=[];
   const dims=compare?['project','strategy','mode','provider','model','effort','complexity']:['project','strategy','mode'];
   for(const list of Object.values(Object.groupBy(tasks,r=>JSON.stringify(dims.map(k=>r[k]))))) {
+    const comparable=list.filter(t=>!t.partial && t.task && valid(t.total));
     const stats=summary(list);
+    if(compare) {
+      for(const field of ['total','cached','uncached','output','durationMs'])
+        stats[({total:'tokens',durationMs:'timeMs'})[field]||field]=distribution(comparable.map(t=>t[field]));
+      stats.comparable=comparable.length;
+      stats.tokensPerAccepted=comparable.length===list.length?stats.tokensPerAccepted:null;
+    }
     cohorts.push({...Object.fromEntries(dims.map(k=>[k,list[0][k]])),...stats,
       evidence:{level:stats.n>=5&&stats.partial===0?'descriptive':stats.n>=5?'incomplete':'insufficient',sample:stats.n,
         complete:stats.n-stats.partial,tokenCoverage:stats.tokens.known,acceptanceKnown:stats.acceptanceKnown,
@@ -605,6 +637,7 @@ export function printStats(result,{format='terminal'}={}) {
     'n='+r.n+' linked='+r.linked+' partial='+r.partial,
     'tokens mean/median '+fmt(r.tokens.mean)+'/'+fmt(r.tokens.median)+' ('+r.tokens.known+'/'+r.n+')',
     'ms mean/median '+fmt(r.timeMs.mean)+'/'+fmt(r.timeMs.median)+' ('+r.timeMs.known+'/'+r.n+')',
+    ...('comparable' in r?['comparable '+r.comparable+'/'+r.n+' · cached/uncached/output sums '+[r.cached,r.uncached,r.output].map(x=>fmt(x.sum)).join('/')]:[]),
     'ready '+(r.outcomes?r.successful+'/'+r.outcomes:'unknown'),'accepted '+(r.acceptanceKnown?r.accepted+'/'+r.acceptanceKnown:'unknown'),
     'tokens/accepted '+fmt(r.tokensPerAccepted),'first pass '+fmt(r.firstPassRate),
     'follow-ups '+fmt(r.interventions),'blocks '+fmt(r.blocks)+' (blocked outcomes '+r.blockedOutcomes+')',
@@ -636,4 +669,32 @@ export function printStats(result,{format='terminal'}={}) {
   if(result.diagnostics) lines.push((markdown?'- ':'')+'History files '+result.diagnostics.historyFiles+' · unreadable '+result.diagnostics.unreadable+
     ' · cached '+result.diagnostics.cached+(result.diagnostics.cacheUnavailable?' · cache unavailable':''));
   return lines.join('\n');
+}
+
+// History is a projection of receipts, never a second input to aggregation.
+export function history(result,{recent,task}) {
+  if(recent!==undefined && (!/^[1-9]\d{0,3}$/.test(recent)||task!==undefined)) throw Error('Use --recent 1..9999 or --task ID');
+  const rows=[...result.turns.map(t=>({...t,scope:'turn',title:'Native request · '+(t.model||'unknown'),id:t.turn,
+    overhead:null,skillUse:t.used?.length?'confirmed':'unconfirmed'})),
+    ...result.tasks.filter(t=>t.source==='orchestrator').map(t=>({
+      ...t,id:t.task||t.session,title:[t.mode,t.kind||'managed run',...(t.domains||[])].filter(Boolean).join(' · '),
+      scope:'managed task',coverage:t.partial?'partial':'metered',skillUse:t.used?.length?'confirmed':'unconfirmed'
+    }))].sort((a,b)=>String(b.end||b.start||'').localeCompare(String(a.end||a.start||'')));
+  if(recent!==undefined) return rows.slice(0,Number(recent));
+  const matches=rows.filter(t=>t.id===task||t.session===task||t.task===task||t.sessions?.includes(task));
+  if(!matches.length) throw Error('No matching task or turn');
+  return matches;
+}
+export function historyText(rows,detail,chat) {
+  return rows.map(t=>{
+    const f=x=>x??'unknown';
+    const line=(chat?'- ':'')+[t.start||t.end||'unknown',t.title,t.id,t.status||'unknown',f(t.durationMs)+' ms',f(t.total)+' tokens',t.unknown?.tokens||t.coverage].join(' · ');
+    if(!detail) return line;
+    return [line,'Session '+t.session+' · effort '+f(t.effort)+' · model '+f(t.model),
+      'Input / cached / uncached / output '+[t.input,t.cached,t.uncached,t.output].map(f).join(' / '),
+      'Tools '+f(t.tools??t.toolCalls)+' · repeats '+f(t.repetitions??t.guardian?.repetitions)+' · Guardian warnings / interventions '+f(t.guardian?.warnings)+' / '+f(t.guardian?.interventions),
+      'Skills selected / supplied / used '+[t.selected,t.supplied,t.used].map(x=>x?.join(', ')||'unconfirmed').join(' / '),
+      'Checks observed '+f(t.checks)+' · passed / failed '+f(t.passed)+' / '+f(t.failed)+' · accepted '+f(t.accepted),
+      'Orchestrator CPU '+f(t.cpuMs)+' ms · prompt bytes '+f(t.promptBytes)].join('\n');
+  }).join('\n')||'No matching records';
 }
